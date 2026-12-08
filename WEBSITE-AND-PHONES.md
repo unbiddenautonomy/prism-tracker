@@ -53,7 +53,7 @@ Phones pick up the new version the next time they open the app with internet. If
 
 1. In the Sheet, use the **Prism** menu → **Make an admin invite code**. Write down the 6 digits. (Running **Set up / repair this sheet** also shows one, until the admin has a PIN.)
 2. On the admin phone, open the website link. On an iPhone use **Safari** → **Share** → **Add to Home Screen**; on Android use **Chrome** → **⋮** → **Install app**. Open Prism **from the new icon**.
-3. On **Connect this phone**, the **Sheet link** is already filled in. Type the **Join code** (the Sheet's **Secret key**) → **Connect**. This is the only time anyone types the key.
+3. On **Connect this phone**, the **Sheet link** is already filled in. Paste the **Secret key** from the Sheet's **Settings** tab (the long one, not the 6-digit invite code) → **Connect**. This is the only time anyone types the key.
 4. Tap **I have an invite code**, type the 6 digits, then choose a **6-digit PIN** and type it again.
 
 You are now logged in as admin. The admin screens ask for this PIN again after 30 minutes without use.

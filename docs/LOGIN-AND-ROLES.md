@@ -20,7 +20,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 ## The pieces
 
-- **Join code** = the Sheet's **Secret key**. Every request needs it, even the login screen's list of names, so strangers can't try PINs against the public link. Invite links carry it, so nobody types it except the admin, once.
+- **Secret key** (the app used to call it the join code). Every request needs it, even the login screen's list of names, so strangers can't try PINs against the public link. Invite links carry it, so nobody types it except the admin, once.
 - **Users tab:** User ID, Name, Name (Hindi), Role, PIN, Active, Wrong tries, Locked until, Invite code, Invite expires.
 - **Phones tab:** one row per phone, found by **Phone ID** (random, made once by the app). Columns added in 0.4.0: Phone ID, User ID, Role, Token, Logged in, Revoked.
 - **Entries tab:** three columns added at the end: User ID, Sent by, Phone ID. The first 20 keep their order.

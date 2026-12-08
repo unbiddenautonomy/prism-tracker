@@ -59,6 +59,12 @@ export function connectScreen() {
       result.className = 'test-result is-bad';
       return;
     }
+    // A 6-digit number is the invite code typed in the wrong box.
+    if (/^\d{6}$/.test(key)) {
+      result.textContent = t('connectKeyIsInvite');
+      result.className = 'test-result is-bad';
+      return;
+    }
     store.updateSettings({ sheetUrl: url, sheetKey: key });
     result.textContent = t('setTesting');
     result.className = 'test-result';
