@@ -89,7 +89,7 @@ function frame(view) {
     'header',
     { class: 'topbar' },
     isHome
-      ? h('span', { class: 'brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }), view.flow)
+      ? h('span', { class: 'brand' }, h('img', { class: 'brand-mark', src: 'icons/app-192.png', alt: '', 'aria-hidden': 'true' }), view.flow)
       : h('button', { class: 'icon-btn topbar-back', onclick: () => nav.back() }, icon('back', 18, 2), t('back')),
     isHome ? null : h('span', { class: 'topbar-flow' }, h('span', { class: 'dot' }), h('span', null, view.flow)),
     h('button', { class: 'icon-btn', onclick: toggleTheme, 'aria-label': currentTheme() === 'light' ? t('toDark') : t('toLight'), title: currentTheme() === 'light' ? t('toDark') : t('toLight') },
