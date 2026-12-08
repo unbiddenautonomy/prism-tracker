@@ -548,6 +548,44 @@ check('an unknown person cannot log in', post({ key: s.key, action: 'login', use
 check('nor someone who never chose a PIN', post({ key: s.key, action: 'login', user: 'u4', pin: '1234', phoneId: 'x-phone-0003' }).error === 'no-pin');
 check('a login needs a Phone ID', post({ key: s.key, action: 'login', user: 'u1', pin: '2468' }).error === 'no-phone-id');
 
+// an invite for someone who already has a PIN: a new phone only checks that PIN
+var np = as(adminTok, { action: 'makeInvite', id: 'u1' });
+var npPeek = post({ key: s.key, action: 'checkInvite', code: np.code });
+check('a new-phone invite says to type the PIN they have', npPeek.ok && npPeek.person.keepPin === true, npPeek);
+var npBad = post({ key: s.key, action: 'join', code: np.code, pin: '1357', phoneId: 'salim-phone-0009' });
+check('a new-phone invite refuses a different PIN', npBad.error === 'wrong-pin' && npBad.triesLeft === 4, npBad);
+var npOk = post({ key: s.key, action: 'join', code: np.code, pin: '2468', phoneId: 'salim-phone-0009' });
+check('and logs in with the PIN they have', npOk.ok && npOk.token && npOk.me.id === 'u1', npOk);
+check('the PIN is unchanged after a new-phone invite', post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0010' }).ok);
+check('a new-phone invite works once', post({ key: s.key, action: 'checkInvite', code: np.code }).error === 'bad-invite');
+var rp = as(adminTok, { action: 'makeInvite', id: 'u1', resetPin: true });
+check('a reset invite lets them choose a new PIN', post({ key: s.key, action: 'checkInvite', code: rp.code }).person.keepPin === false);
+check('the old PIN works until the reset invite is used', post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0011' }).ok);
+check('the reset invite sets the new PIN', post({ key: s.key, action: 'join', code: rp.code, pin: '8642', phoneId: 'salim-phone-0012' }).ok &&
+  post({ key: s.key, action: 'login', user: 'u1', pin: '8642', phoneId: 'salim-phone-0013' }).ok &&
+  post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0013' }).error === 'wrong-pin');
+var rp2 = as(adminTok, { action: 'makeInvite', id: 'u1', resetPin: true });
+post({ key: s.key, action: 'join', code: rp2.code, pin: '2468', phoneId: 'salim-phone-0012' }); // back to the PIN the later checks use
+check('someone with no PIN chooses one even without resetPin', post({ key: s.key, action: 'checkInvite', code: as(adminTok, { action: 'makeInvite', id: 'u4' }).code }).person.keepPin === false);
+['salim-phone-0009', 'salim-phone-0010', 'salim-phone-0011', 'salim-phone-0012', 'salim-phone-0013'].forEach(function (id) {
+  var r = readPhoneRows_().filter(function (p) { return p.phoneId === id; })[0];
+  if (r) { r.token = ''; writePhoneRow_(r); } // log those test phones out again
+});
+
+// a 6-digit code alone sets up a phone: no key typed, the sheet sends it back
+var kc = as(adminTok, { action: 'makeInvite', id: 'u2' });
+check('checkInvite works without the key', post({ action: 'checkInvite', code: kc.code }).ok);
+check('a wrong code without the key is refused', post({ action: 'checkInvite', code: '000000' }).error === 'bad-invite');
+var kj = post({ action: 'join', code: kc.code, pin: '5555', phoneId: 'w2-code-only-phone' });
+check('join without the key logs in and sends the key back', kj.ok && kj.token && kj.key === s.key, kj);
+check('the key from join works for the next request', as(kj.token, { action: 'sync', entries: [] }).ok);
+check('without the key nothing else works', post({ action: 'hello' }).error === 'bad-key' && post({ token: kj.token, action: 'sync', entries: [] }).error === 'bad-key');
+check('a failed join does not send the key', !post({ action: 'join', code: '111111', pin: '5555', phoneId: 'x' }).key);
+var kr = readPhoneRows_().filter(function (p) { return p.phoneId === 'w2-code-only-phone'; })[0];
+kr.token = ''; writePhoneRow_(kr);
+var ku = readUsers_().filter(function (u) { return u.id === 'u2'; })[0];
+ku.pin = ''; writeUser_(ku); // the later checks expect Worker Two to have no PIN yet
+
 // revoke, log out, switch off
 var people = as(adminTok, { action: 'listPeople' });
 check('People lists the logged-in phones', people.phones.filter(function (p) { return p.userId === 'u1' && p.loggedIn; }).length === 2, people.phones);

@@ -2,7 +2,7 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.5.1';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
@@ -315,6 +315,8 @@ export async function checkInvite(code) {
 export async function join(code, pin) {
   const s = store.getSettings();
   const data = await call({ action: 'join', code, pin, phoneId: store.phoneId(), phone: s.phone, appVersion: APP_VERSION });
+  // The code was enough: the sheet sends the key back, so nobody has to type it.
+  if (data.key) store.updateSettings({ sheetKey: data.key });
   return startSession(data, pin);
 }
 
@@ -378,8 +380,10 @@ export async function savePerson(person) {
   return call(Object.assign({ action: 'savePerson' }, person));
 }
 
-export async function makeInvite(id) {
-  return call({ action: 'makeInvite', id });
+// resetPin: the invite lets them choose a new PIN (forgotten PIN). Otherwise someone
+// who already has a PIN only types it on the new phone.
+export async function makeInvite(id, resetPin) {
+  return call({ action: 'makeInvite', id, resetPin: resetPin === true });
 }
 
 export async function revokePhone(phoneIdToRevoke) {

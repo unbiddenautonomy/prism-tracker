@@ -114,7 +114,8 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
   1. Add a row in **Materials**.
   2. Add a column with **exactly the same code** at the right of **Recipes**.
 - **Add a worker:** in the app, **People** → **Add a person**, then **Make invite code** and send it.
-- **Someone forgot their PIN:** **People** → that person → **Make a new code**, and send it.
+- **Someone forgot their PIN:** **People** → that person → **Forgot PIN: reset code**, and send it.
+- **Someone has a new phone:** **People** → that person → **Code for a new phone**, and send it. They type the PIN they already have.
 - **Someone leaves:** **People** → that person → **Can log in: No**. They are logged out on every phone at once; their entries stay.
 - **Colors:** type a hex color like `#00F5A0` in the **Color** column of Materials or Recipes. Products use these in order:
   1. Their own Color

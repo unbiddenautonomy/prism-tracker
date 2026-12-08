@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.0")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.1")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -239,12 +239,22 @@ def handle_people(db, action, req, who):
         u = next((x for x in users if x.get("active") and x.get("invite") and x["invite"] == str(req.get("code") or "") and x.get("inviteExpires", 0) > now), None)
         if not u:
             return {"ok": False, "error": "bad-invite"}
+        keep_pin = bool(u.get("pin")) and not u.get("inviteResets")
         if action == "checkInvite":
-            return {"ok": True, "person": me(u)}
+            return {"ok": True, "person": dict(me(u), keepPin=keep_pin)}
         pin = str(req.get("pin") or "")
-        if not (pin.isdigit() and len(pin) == PIN_LENGTH[u["role"]]):
+        if keep_pin:  # a new phone for someone with a PIN: check it, never change it
+            if u.get("lockedUntil", 0) > now:
+                return {"ok": False, "error": "locked"}
+            if pin != u["pin"]:
+                u["tries"] = u.get("tries", 0) + 1
+                if u["tries"] >= 5:
+                    u["tries"], u["lockedUntil"] = 0, now + 15 * 60
+                    return {"ok": False, "error": "locked", "triesLeft": 0}
+                return {"ok": False, "error": "wrong-pin", "triesLeft": 5 - u["tries"]}
+        elif not (pin.isdigit() and len(pin) == PIN_LENGTH[u["role"]]):
             return {"ok": False, "error": "bad-pin", "pinLength": PIN_LENGTH[u["role"]]}
-        u.update(pin=pin, invite="", inviteExpires=0, tries=0, lockedUntil=0)
+        u.update(pin=pin, invite="", inviteExpires=0, inviteResets=False, tries=0, lockedUntil=0)
         return start_session(db, u, req)
     if action == "upgrade":  # a phone from before logins: logs in as the worker it already was
         u = next((x for x in users if x.get("active") and x["role"] == "worker" and x["name"].lower() == str(req.get("worker") or "").strip().lower()), None)
@@ -291,7 +301,7 @@ def handle_people(db, action, req, who):
         if not u.get("active"):
             return {"ok": False, "error": "not-active"}
         code = "%06d" % random.randint(0, 999999)
-        u.update(invite=code, inviteExpires=now + 48 * 3600)
+        u.update(invite=code, inviteExpires=now + 48 * 3600, inviteResets=req.get("resetPin") is True and bool(u.get("pin")))
         expires = datetime.datetime.utcfromtimestamp(u["inviteExpires"]).isoformat() + "Z"
         return dict(list_people(db), code=code, person=me(u), expires=expires)
     if action == "revokePhone":
@@ -437,6 +447,12 @@ def save_sale(db, e, old, u):
 
 
 def handle_mock(req):
+    if req.get("action") in ("checkInvite", "join"):  # a 6-digit code is enough; join sends the key back
+        with LOCK:
+            db = load_db()
+            out = handle_people(db, req.get("action"), req, None)
+            save_db(db)
+        return dict(out, key=TEST_KEY) if out.get("ok") and req.get("action") == "join" else out
     if req.get("key") != TEST_KEY:
         return {"ok": False, "error": "bad-key"}
     action = req.get("action")
