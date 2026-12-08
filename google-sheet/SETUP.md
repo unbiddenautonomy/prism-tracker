@@ -157,6 +157,15 @@ The link stays the same, so nothing changes on the phones.
 
 ---
 
+## Updating to 0.5.0 (sales and prices)
+
+1. Paste the new `Code.gs`, then **Deploy → Manage deployments → Edit → Version: New version → Deploy**.
+2. Run **Set up / repair this sheet**. It adds four tabs: **Sales**, **Prices**, **Customers** and **Customer Prices**. Nothing else changes, and nobody has to log in again.
+3. On the admin phone: **People → Add a person**, choose **Sales**, and send the invite.
+4. On the admin phone: **Prices**. Set each product's selling price, cost and the unit it is sold in, and any customer's own prices.
+
+Do step 1 before anyone records a sale. Until then sales wait on the phone. More in [docs/SALES-AND-PRICES.md](../docs/SALES-AND-PRICES.md).
+
 ## Updating a Sheet from before 0.4.0 (logins)
 
 1. Paste the new `Code.gs`, then **Deploy → Manage deployments → Edit → Version: New version → Deploy**.

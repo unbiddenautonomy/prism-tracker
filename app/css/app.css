@@ -656,6 +656,18 @@ svg.ic { flex: none; display: block; }
 .entry-badge.is-refused::before { background: var(--danger-fg, #ff6b6b); }
 .role-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--text-2); border: 1px solid var(--line-2); vertical-align: middle; }
 .admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.admin-grid .btn-wide { grid-column: 1 / -1; }
+/* Sales and prices */
+.sale-qty-row { display: flex; align-items: center; gap: 10px; }
+.sale-qty-row .input { flex: 1; min-width: 0; }
+.sale-qty { font-size: 1.75rem; font-weight: 650; min-height: 64px; }
+.sale-unit { font-size: 1.0625rem; font-weight: 600; color: var(--text-2); min-width: 1.5em; text-align: center; }
+.customer-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.customer-list:empty { display: none; }
+.customer-pick { min-height: 44px; padding: 8px 14px; font-size: 0.9375rem; }
+.price-row { display: grid; grid-template-columns: 1fr minmax(120px, 40%); align-items: center; gap: 12px; }
+.price-row-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
+.price-row .dot { box-shadow: none; }
 .person-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .person-status { font-size: 0.8125rem; font-weight: 500; color: var(--text-2); }
 .person-status.is-ok { color: var(--emerald); }

@@ -8,8 +8,8 @@ It also runs a pretend Google Sheet at /mock-sheet so syncing can be tested
 before the real Google Sheet is set up (in the app: "Use the test sheet on this
 computer" on the first screen). See what it received at /mock-sheet/view.
 
-The pretend sheet has three people ready to log in: the two workers from
-app/config.json (PINs 1111 and 2222) and Admin (PIN 123456).
+The pretend sheet has four people ready to log in: the two workers from
+app/config.json (PINs 1111 and 2222), Sales 1 (PIN 3333) and Admin (PIN 123456).
 """
 import argparse
 import datetime
@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.4.0")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.0")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -147,6 +147,7 @@ def compute_stock(entries, cfg, date):
 # tried at once. "Make invite" on the People screen works too.
 DEMO_PEOPLE = [
     {"id": "u3", "name": "Admin", "name_hi": "", "role": "admin", "pin": "123456"},
+    {"id": "u4", "name": "Sales 1", "name_hi": "", "role": "sales", "pin": "3333"},
 ]
 
 
@@ -154,8 +155,8 @@ def demo_people():
     names = (raw_config().get("workers") or ["Worker 1", "Worker 2"])[:2]
     workers = [{"id": "u%d" % (i + 1), "name": n, "name_hi": "", "role": "worker", "pin": ("1111", "2222")[i]} for i, n in enumerate(names)]
     return workers + DEMO_PEOPLE
-PIN_LENGTH = {"worker": 4, "admin": 6}
-ADMIN_ACTIONS = {"report", "stock", "setLowStock", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone"}
+PIN_LENGTH = {"worker": 4, "sales": 4, "admin": 6}
+ADMIN_ACTIONS = {"report", "stock", "setLowStock", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
 
 
 def people(db):
@@ -269,7 +270,7 @@ def handle_people(db, action, req, who):
         if "name_hi" in req:
             new["name_hi"] = str(req.get("name_hi") or "")
         if "role" in req:
-            new["role"] = "admin" if req["role"] == "admin" else "worker"
+            new["role"] = req["role"] if req["role"] in ("admin", "sales") else "worker"
         if "active" in req:
             new["active"] = req["active"] is not False
         if not any(x.get("active") and x["role"] == "admin" for x in (users if u else users + [new])):
@@ -311,6 +312,9 @@ def refuse_entry(e, old, who):
         return ""
     if e.get("type") == "stock" or (old and old.get("type") == "stock"):
         return "admin-only"
+    is_sale = e.get("type") == "sale" or bool(old and old.get("type") == "sale")
+    if (u["role"] == "sales") != is_sale:
+        return "wrong-role"
     if not old:
         return ""
     if (old.get("userId") or "") != u["id"] and not (not old.get("userId") and old.get("worker") == u["name"]):
@@ -319,6 +323,117 @@ def refuse_entry(e, old, who):
     if old.get("date") != today and str(old.get("createdAt", ""))[:10] != today:
         return "too-old"
     return ""
+
+
+# ---- sales and prices (the same rules as google-sheet/server.js) ----
+def money(v):
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return ""
+    return "" if n < 0 else round(n, 2)
+
+
+def sales_db(db):
+    db.setdefault("sales", {})
+    db.setdefault("prices", {"product": {}, "material": {}})
+    db.setdefault("customers", [])
+    db.setdefault("customerPrices", {})
+    return db
+
+
+def find_customer(db, name):
+    return next((c for c in db["customers"] if c.lower() == str(name).strip().lower()), None)
+
+
+def sales_lists(db):
+    sales_db(db)
+    return {"customers": list(db["customers"]), "units": {k: v["unit"] for k, v in db["prices"]["product"].items() if v.get("unit")}}
+
+
+def prices_view(db):
+    sales_db(db)
+    cfg = sheet_config(db)
+    pp, mp = db["prices"]["product"], db["prices"]["material"]
+    return {
+        "ok": True,
+        "products": [{"name": p["name"], "name_hi": p.get("name_hi", ""), "color": p.get("color", ""), "category": p.get("category", ""),
+                      "unit": pp.get(p["name"], {}).get("unit") or "kg", "sell": pp.get(p["name"], {}).get("sell", ""), "cost": pp.get(p["name"], {}).get("cost", "")}
+                     for p in cfg.get("products", [])],
+        "materials": [{"code": m["code"], "name": m.get("name", m["code"]), "name_hi": m.get("name_hi", ""), "unit": m.get("unit") or "kg",
+                       "cost": mp.get(m["code"], {}).get("cost", "")} for m in cfg.get("materials", [])],
+        "customers": [{"name": c, "prices": db["customerPrices"].get(c, {})} for c in db["customers"]],
+        "config": cfg,
+    }
+
+
+def handle_prices(db, action, req):
+    sales_db(db)
+    cfg = sheet_config(db)
+    if action == "prices":
+        return prices_view(db)
+    if action == "savePrice":
+        kind = "material" if req.get("kind") == "material" else "product"
+        name = str(req.get("name") or "").strip()
+        names = [m["code"] for m in cfg.get("materials", [])] if kind == "material" else [p["name"] for p in cfg.get("products", [])]
+        if name not in names:
+            return {"ok": False, "error": "unknown-item"}
+        old = db["prices"][kind].get(name, {})
+        new = {"cost": money(req["cost"] if "cost" in req else old.get("cost", ""))}
+        if kind == "product":
+            new["unit"] = (str(req["unit"] if "unit" in req else old.get("unit") or "kg").strip()[:12]) or "kg"
+            new["sell"] = money(req["sell"] if "sell" in req else old.get("sell", ""))
+        db["prices"][kind][name] = new
+        return prices_view(db)
+    if action == "saveCustomer":
+        name = str(req.get("name") or "").strip()[:60]
+        was = str(req.get("was") or "").strip()
+        if not name:
+            return {"ok": False, "error": "no-name"}
+        old = find_customer(db, was) if was else None
+        if was and not old:
+            return {"ok": False, "error": "unknown-customer"}
+        if any(c != old and c.lower() == name.lower() for c in db["customers"]):
+            return {"ok": False, "error": "name-taken"}
+        prices = req.get("prices") if isinstance(req.get("prices"), dict) else None
+        if old:
+            kept = db["customerPrices"].pop(old, {})
+            db["customers"][db["customers"].index(old)] = name
+            db["customerPrices"][name] = kept
+        else:
+            db["customers"].append(name)
+        if prices is not None:
+            products = [p["name"] for p in cfg.get("products", [])]
+            db["customerPrices"][name] = {k: money(v) for k, v in prices.items() if k in products and money(v) != ""}
+        out = prices_view(db)
+        out["saved"] = name
+        return out
+    if action == "deleteCustomer":
+        c = find_customer(db, req.get("name"))
+        if not c:
+            return {"ok": False, "error": "unknown-customer"}
+        db["customers"].remove(c)
+        db["customerPrices"].pop(c, None)
+        return prices_view(db)
+    return None
+
+
+def save_sale(db, e, old, u):
+    """Fills in the customer, unit, price and amount, as the sheet does."""
+    customer = str(e.get("customer") or "").strip()[:60]
+    known = find_customer(db, customer)
+    if known:
+        customer = known
+    elif customer and e.get("status") != "deleted":
+        db["customers"].append(customer)
+    item = db["prices"]["product"].get(e.get("product"), {})
+    own = db["customerPrices"].get(customer, {}).get(e.get("product"))
+    if old and old.get("price") not in ("", None) and old.get("product") == e.get("product") and str(old.get("customer", "")).lower() == customer.lower():
+        price = old["price"]
+    else:
+        price = own if own is not None else item.get("sell", "")
+    qty = max(0.0, float(e.get("qty") or 0))
+    e.update(customer=customer, qty=qty, unit=item.get("unit") or "kg", price=price, amount="" if price == "" else round(price * qty, 2))
 
 
 def handle_mock(req):
@@ -336,6 +451,8 @@ def handle_mock(req):
             if action in ADMIN_ACTIONS and who[0]["role"] != "admin":
                 return {"ok": False, "error": "admin-only", "me": me(who[0])}
         out = handle_people(db, action, req, who)
+        if out is None:
+            out = handle_prices(db, action, req)
         if out is not None:
             save_db(db)
             if who and out.get("ok"):
@@ -350,7 +467,9 @@ def handle_mock(req):
                 eid = e.get("id")
                 if not eid:
                     continue
-                old = db["entries"].get(eid)
+                is_sale = e.get("type") == "sale"
+                table = sales_db(db)["sales"] if is_sale else db["entries"]
+                old = table.get(eid)
                 if old is not None and str(e.get("updatedAt", "")) <= str(old.get("updatedAt", "")):
                     saved.append(eid)
                     continue
@@ -358,19 +477,24 @@ def handle_mock(req):
                 if why:
                     rejected.append({"id": eid, "error": why})
                     continue
-                if u["role"] == "worker":
+                if u["role"] != "admin":
                     e.update(worker=u["name"], userId=u["id"])
                 else:
                     owner = next((x for x in people(db) if x["id"] == (e.get("userId") or (old or {}).get("userId"))), None)
                     e.update(userId=owner["id"] if owner else u["id"], worker=owner["name"] if owner else (e.get("worker") or u["name"]))
                 e.update(sentBy=u["name"], phoneId=login["phoneId"])
-                db["entries"][eid] = e
+                if is_sale:
+                    save_sale(db, e, old, u)
+                table[eid] = e
                 saved.append(eid)
             login.update(lastSync=now_text(), phone=req.get("phone") or login.get("phone", ""), appVersion=req.get("appVersion") or login.get("appVersion", ""))
             db["phones"][login["phoneId"]] = {"phone": login.get("phone", ""), "lastSync": login["lastSync"], "worker": u["name"], "appVersion": login.get("appVersion", "")}
             save_db(db)
-        return {"ok": True, "saved": saved, "rejected": rejected, "config": sheet_config(db), "version": FAKE_VERSION,
-                "serverTime": datetime.datetime.utcnow().isoformat() + "Z", "me": me(u)}
+        out = {"ok": True, "saved": saved, "rejected": rejected, "config": sheet_config(db), "version": FAKE_VERSION,
+               "serverTime": datetime.datetime.utcnow().isoformat() + "Z", "me": me(u)}
+        if u["role"] != "worker":
+            out["sales"] = sales_lists(db)  # customer names and units, never a price
+        return out
     if action == "report" and req.get("period") in ("month", "year"):
         # Month or year: the real Sheet adds the totals up itself; this mock sends the
         # entries and the phone adds them up with the same code (buildPeriodReport).

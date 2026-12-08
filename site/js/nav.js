@@ -38,8 +38,22 @@ export function backToDepth(target) {
   else if (target === 0) replace('home');
 }
 
+// "Home" for a flow is where it started: the app's home, or the section an admin
+// opened (Production or Sales), which sits one step in.
+let homeDepth = 0;
+
+export function setHomeDepth() {
+  homeDepth = depth();
+}
+
 export function goHome() {
-  backToDepth(0);
+  if (depth() > homeDepth) backToDepth(homeDepth);
+  else if (homeDepth === 0) replace('home');
+}
+
+// Back to the first screen of the flow that is open now.
+export function backToFlowStart() {
+  backToDepth(homeDepth + 1);
 }
 
 export function initNav(start) {
@@ -50,6 +64,7 @@ export function initNav(start) {
 
 // Start again from one screen, as if the app had just opened there (after logging out).
 export function reset(path) {
+  homeDepth = 0;
   history.replaceState({ depth: 0 }, '', '#/' + path);
   renderFn();
 }

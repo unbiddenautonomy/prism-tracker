@@ -228,6 +228,7 @@ export function describeEntry(e, config) {
   const lang = getLang();
   const product = findProduct(config, e.product);
   const pName = product ? nameOf(product) : e.product;
+  if (e.type === 'sale') return t('sumSale', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), product: pName, customer: e.customer || '–' });
   if (e.type === 'production') return t('sumProduction', { batches: batchesLabel(e.batches, lang), product: pName });
   if (e.type === 'stock') {
     const m = findMaterial(config, e.material);

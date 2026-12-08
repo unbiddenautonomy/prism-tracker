@@ -44,6 +44,8 @@ const CORE = [
   './js/screens/stock.js',
   './js/screens/recipes.js',
   './js/screens/people.js',
+  './js/screens/sale.js',
+  './js/screens/prices.js',
   './icons/app-192.png',
   './icons/admin-192.png',
   './icons/favicon-64.png',

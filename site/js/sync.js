@@ -2,7 +2,7 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.4.1';
+export const APP_VERSION = '0.5.0';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
@@ -162,6 +162,7 @@ async function run(pullConfig) {
     // Which Code.gs is actually deployed in the sheet, so Settings can say when
     // the script is older than the app (a forgotten "New version" on deploy).
     store.updateSettings({ lastSyncAt: new Date().toISOString(), sheetVersion: String(data.version || '') });
+    if (data.sales) store.setSalesLists(data.sales);
     if (data.config) {
       lastConfigPull = Date.now();
       if (store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
@@ -346,6 +347,25 @@ export async function pinCheckOf(pin) {
   } catch (e) {
     return '';
   }
+}
+
+// ---- The admin's Prices screen ----
+// Prices never reach a sales or production login: the sheet refuses these calls.
+
+export async function fetchPrices() {
+  return call({ action: 'prices' });
+}
+
+export async function savePrice(item) {
+  return call(Object.assign({ action: 'savePrice' }, item));
+}
+
+export async function saveCustomer(customer) {
+  return call(Object.assign({ action: 'saveCustomer' }, customer));
+}
+
+export async function deleteCustomer(name) {
+  return call({ action: 'deleteCustomer', name });
 }
 
 // ---- The admin's People screen ----
