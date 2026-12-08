@@ -29,7 +29,7 @@ Home → **Prices** has three lists:
 
 - **Products:** sale unit, selling price and manufacture cost, each for one unit. The screen also shows what the raw materials for one batch cost, when every material in the recipe has a cost.
 - **Raw materials:** cost for one unit.
-- **Customers:** add, rename or delete a customer, and give them their own price for any product. An empty box means the normal selling price.
+- **Customers:** add, rename or delete a customer, and give them their own price for any product. Each box starts with the normal selling price; only a price that differs is kept as the customer's own, so the others keep following the normal price.
 
 **Which price a sale gets:** the customer's own price for that product if there is one, else the product's selling price, else empty. The Sheet writes Price and Amount into the **Sales** tab when the sale arrives. Changing a sale's quantity or date later keeps the price it was sold at; changing its product or customer looks the price up again. Changing a price never rewrites past sales.
 
