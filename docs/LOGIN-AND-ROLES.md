@@ -1,5 +1,7 @@
 # Logins, roles and invites (0.4.0)
 
+> **0.5.0 added a third role, Sales, and renamed Worker to Production in the app.** See [SALES-AND-PRICES.md](SALES-AND-PRICES.md) for what each role sees. Everything below still holds; read "worker" as the production role.
+
 One app, one link. Each phone logs in once and stays logged in. The login decides what the phone shows, and the Google Sheet checks the login on every request, so hiding a button is never the only protection.
 
 ## Who can do what

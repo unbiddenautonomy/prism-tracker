@@ -70,7 +70,7 @@ export function peopleScreen(args) {
         return h('button', { class: 'person glass glow' + (p.active ? '' : ' is-dim'), onclick: () => nav.go('people/' + encodeURIComponent(p.id)) },
           h('span', { class: 'avatar' }, icon('user', 22)),
           h('span', { class: 'person-text' },
-            h('span', null, nameOf(p), p.role === 'admin' ? h('span', { class: 'role-badge' }, t('roleAdmin')) : null),
+            h('span', null, nameOf(p), h('span', { class: 'role-badge' }, t(p.role === 'admin' ? 'roleAdmin' : p.role === 'sales' ? 'roleSales' : 'roleWorker'))),
             h('small', { class: 'person-status ' + st.cls }, st.text)),
           h('span', { class: 'chev' }, icon('next', 20)));
       }),
@@ -177,7 +177,7 @@ function personScreen(id) {
     h('label', { class: 'field' }, h('span', { class: 'label' }, t('peopleName')), nameInput),
     h('label', { class: 'field' }, h('span', { class: 'label' }, t('peopleNameHi')), hiInput),
     h('div', { class: 'field' }, h('div', { class: 'label' }, t('peopleRole')),
-      segmented([{ value: 'worker', label: t('roleWorker') }, { value: 'admin', label: t('roleAdmin') }], draft.role, (v) => (draft.role = v))),
+      segmented([{ value: 'worker', label: t('roleWorker') }, { value: 'sales', label: t('roleSales') }, { value: 'admin', label: t('roleAdmin') }], draft.role, (v) => (draft.role = v))),
     isNew ? null : h('div', { class: 'field' }, h('div', { class: 'label' }, t('peopleActive')),
       segmented([{ value: true, label: t('peopleOn') }, { value: false, label: t('peopleOffShort') }], draft.active, (v) => (draft.active = v))),
     msg,

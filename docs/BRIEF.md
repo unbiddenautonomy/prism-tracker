@@ -1,14 +1,16 @@
 # Prism: project brief
 
-Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 8 Dec 2026 (app and Sheet script **0.4.1**).
+Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 8 Dec 2026 (app and Sheet script **0.5.0**).
 
 ## What it is
 
 A production tracker for a small chemical factory in India. Two Hindi-speaking workers and an owner/admin use it on their phones.
 
 - **One app, one link, a login per phone** (0.4.0). Each phone logs in once with a name and PIN and stays logged in, through app updates too. The role from the login decides the screens, and the Sheet checks the role on every request. See [LOGIN-AND-ROLES.md](LOGIN-AND-ROLES.md).
-- **Workers:** log **batches made** (raw material use is worked out from the recipe) and **waste / spills**, and change or delete their own entries the same day. Offline-first.
-- **Admin:** everything a worker can do, plus **Reports** (Day, Month and Year), **raw material stock** (add/remove in kg or containers, low-stock alerts), **Recipes** and **People** (add people, WhatsApp invite links, revoke phones). Nobody can sign themselves up.
+- **Three roles (0.5.0): Production, Sales, Admin.** What a phone shows depends on the role. See [SALES-AND-PRICES.md](SALES-AND-PRICES.md).
+- **Sales people:** record **sales** (product, quantity, customer, date). They never enter or see a price.
+- **Production people** (the `worker` role): log **batches made** (raw material use is worked out from the recipe) and **waste / spills**, and change or delete their own entries the same day. Offline-first.
+- **Admin:** a home with four sections, **Production**, **Inventory** (stock and recipes), **Sales** and **Reports**, plus **Prices** (selling price and cost per product, cost per raw material, a customer's own prices) and People. Production and Sales open the same screens those people see. In short: everything a worker can do, plus **Reports** (Day, Month and Year), **raw material stock** (add/remove in kg or containers, low-stock alerts), **Recipes** and **People** (add people, WhatsApp invite links, revoke phones). Nobody can sign themselves up.
 - **Google Sheet "Prism Production"** is the shared database, through an Apps Script web app. It sends a **daily email report** (after 20:00 IST), **low-stock alerts**, and a **weekly CSV backup by email** (Sundays).
 - English and Hindi, dark and light themes. Web app now, Android app later.
 
@@ -50,6 +52,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 ## Design rules
 
 - **Look:** "calm" (Dec 2026): near-black surfaces by default, off-white in the light theme (`data-theme="light"`), thin borders, no glows, gradients or blur. Main buttons are neutral (white on dark, black on light). Colour is kept for meaning only: dye/material/product dots, a small dot per flow, report and stock bars, all softened with `filter: saturate()` so they read as pigment, not neon. The calm rules are the "Calm style" block at the end of `app/css/app.css`; put new component CSS above it and reuse existing classes. The top-left logo is the home-screen icon image (`icons/app-192.png`).
+- **Sales people never see prices (0.5.0).** The Sheet looks the price up when a sale arrives; prices are sent only to an admin login.
 - **Menus and flow:** Connect (new phone, or an invite link fills it in) → "Who are you?" + PIN → Home with three big buttons: **Batches made**, **Waste / Spill**, **Today's entries**. The admin's Home adds **Report**, **Stock**, **Recipes** and **People**. Each screen is a `#/name` address, so the Android back button steps back one screen.
 - **Flow colours** (only the small dot in the top bar, on Home icons and the step bar): batches and recipes green, waste orange, log and stock blue, reports purple, home/settings/who grey. Set as `--flow` per `tone-*` class; `--accent` is neutral.
 - **Backdrops:** plain background, no aurora. Top bar and bottom bar are solid.
@@ -65,13 +68,15 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 - **No `--demo` switch.** The website can never carry recipes, names or the key. Products come from the Sheet and are managed in the admin's Recipes screen.
 - **The Sheet wins** over `config.json` once connected.
 - Workers change only **their own entries from today**; the Sheet refuses anything else. The admin can change any entry, any day. Older fixes can also be made in the Sheet, and amounts follow the correction.
-- **Logins (0.4.0):** one app; per-phone login with name + PIN (workers 4 digits, admin 6); people are added only by the admin, with a one-time 6-digit invite (48 h) sent as a WhatsApp link that also carries the sheet link and key. The secret key stays as a "join code" needed for everything. PINs, tokens and invites are stored scrambled. Workers don't see Reports. One admin role, no third role. App updates never log anyone out; phones from before 0.4.0 log themselves in as their worker for 14 days.
+- **Logins (0.4.0):** one app; per-phone login with name + PIN (workers 4 digits, admin 6); people are added only by the admin, with a one-time 6-digit invite (48 h) sent as a WhatsApp link that also carries the sheet link and key. The secret key stays as a "join code" needed for everything. PINs, tokens and invites are stored scrambled. Workers don't see Reports. One admin role. (0.5.0 added the Sales role.) App updates never log anyone out; phones from before 0.4.0 log themselves in as their worker for 14 days.
 - Delete and Undo are **soft** (marked deleted, audit trail kept). The server dedups by Entry ID and newest `updatedAt` wins.
 - **Stock left = added − removed − used in batches − wasted.** Each entry uses the recipe as it was on its day. A spoiled batch marked "already recorded" counts as waste but isn't taken off stock again.
 - Phones install the website to the home screen. No app store.
 - Browser tests for the phone screens (#11) are **parked** by the owner.
 
 ## Open items
+
+0. **0.5.0 (sales and prices)** is on the `sales-roles` branch, in a pull request. After merging: paste the new `Code.gs`, deploy a new version, run Set up / repair ("Updating to 0.5.0" in SETUP.md). Not built yet: sales in the reports, and finished goods in stock.
 
 1. Check the live Sheet runs **0.3.1** (Settings on a phone says so). If not: paste the current `Code.gs`, deploy a **New version**, run **Prism → Set up / repair this sheet**.
 2. Connect the worker phones and the admin iPhone ([WEBSITE-AND-PHONES.md](../WEBSITE-AND-PHONES.md)).

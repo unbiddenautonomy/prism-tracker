@@ -5,7 +5,7 @@ import { t, setLang, getLang } from './i18n.js';
 import * as store from './store.js';
 import * as nav from './nav.js';
 import * as sync from './sync.js';
-import { homeScreen } from './screens/home.js';
+import { homeScreen, factoryScreen, salesScreen, inventoryScreen } from './screens/home.js';
 import { whoScreen, connectScreen, joinScreen, useInviteCode } from './screens/who.js';
 import { peopleScreen } from './screens/people.js';
 import * as lock from './lock.js';
@@ -17,9 +17,14 @@ import { reportScreen } from './screens/report-view.js';
 import { settingsScreen } from './screens/settings.js';
 import { stockScreen } from './screens/stock.js';
 import { recipesScreen } from './screens/recipes.js';
+import { salePickScreen, saleQtyScreen, salesLogScreen } from './screens/sale.js';
+import { pricesScreen, clearPrices } from './screens/prices.js';
 
 const ROUTES = {
   home: () => homeScreen(),
+  factory: () => factoryScreen(),
+  sales: () => salesScreen(),
+  inventory: () => inventoryScreen(),
   connect: () => connectScreen(),
   who: (a) => whoScreen(a),
   join: (a) => joinScreen(a),
@@ -32,11 +37,22 @@ const ROUTES = {
   settings: () => settingsScreen(),
   stock: (a) => stockScreen(a),
   recipes: (a) => recipesScreen(a),
+  sale: (a) => (a[0] === 'qty' ? saleQtyScreen() : salePickScreen()),
+  saleslog: () => salesLogScreen(),
+  prices: (a) => pricesScreen(a),
 };
 
 // Screens that need no login, and screens only an admin may open.
 const BEFORE_LOGIN = ['connect', 'who', 'join'];
-const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people'];
+const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'];
+// Of those, the ones that ask for the admin's PIN again after a while.
+const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'];
+// Screens for logging batches and waste: not for a sales login.
+const PRODUCTION_ONLY = ['production', 'waste', 'log'];
+// Screens for recording sales: not for a production login.
+const SALES_ONLY = ['sale', 'saleslog'];
+// Homes: a flow's "Done" comes back to the one it started from.
+const HOMES = ['home', 'factory', 'sales'];
 
 const app = document.getElementById('app');
 
@@ -112,14 +128,23 @@ function render() {
     nav.replace('home');
     return;
   }
+  if (PRODUCTION_ONLY.indexOf(route.name) >= 0 && store.role() === 'sales') {
+    nav.replace('home');
+    return;
+  }
+  if (SALES_ONLY.indexOf(route.name) >= 0 && store.role() === 'worker') {
+    nav.replace('home');
+    return;
+  }
+  if (HOMES.indexOf(route.name) >= 0 || !ROUTES[route.name]) nav.setHomeDepth();
   const fn = ROUTES[route.name] || ROUTES.home;
   let view;
   try {
     // Admin screens ask for the admin's own PIN again after a while without use.
-    if (ADMIN_ONLY.indexOf(route.name) >= 0 && !lock.isUnlocked()) {
+    if (ADMIN_LOCKED.indexOf(route.name) >= 0 && !lock.isUnlocked()) {
       view = lock.recheckScreen(location.hash.replace(/^#\/?/, ''), (path) => nav.replace(path));
     } else {
-      if (ADMIN_ONLY.indexOf(route.name) >= 0) lock.keepUnlocked();
+      if (ADMIN_LOCKED.indexOf(route.name) >= 0) lock.keepUnlocked();
       view = fn(route.args);
     }
   } catch (err) {
@@ -219,14 +244,17 @@ async function boot() {
   store.onSessionChange(() => {
     const r = nav.currentRoute().name;
     const loggedIn = !!store.getSession();
+    if (!store.isAdmin()) clearPrices(); // prices are never left in memory for the next login
     if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset('who');
     else if (loggedIn && r === 'home') render();
+    else if (PRODUCTION_ONLY.indexOf(r) >= 0 && store.role() === 'sales') nav.reset('home');
+    else if (SALES_ONLY.indexOf(r) >= 0 && store.role() === 'worker') nav.reset('home');
     else if (ADMIN_ONLY.indexOf(r) >= 0 && !store.isAdmin()) nav.reset('home');
   });
   sync.onConfigChange(() => {
     // New recipes/workers arrived from the sheet: redraw pick lists, but never a half-filled form.
     const r = nav.currentRoute().name;
-    if (r === 'home' || (r === 'production' && !nav.currentRoute().args.length)) render();
+    if (HOMES.indexOf(r) >= 0 || (r === 'production' && !nav.currentRoute().args.length)) render();
   });
   sync.startAutoSync();
   registerOffline();

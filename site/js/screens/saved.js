@@ -7,6 +7,7 @@ import * as nav from '../nav.js';
 import * as sync from '../sync.js';
 import { openProductionFromEntry, resetProductionDraft } from './production.js';
 import { openWasteFromEntry, resetWasteDraft } from './waste.js';
+import { openSaleFromEntry, resetSaleDraft } from './sale.js';
 
 const UNDO_SECONDS = 10;
 
@@ -20,7 +21,8 @@ export function savedScreen(args) {
   }
   const cfg = store.getConfig();
   const isWaste = entry.type === 'waste';
-  const tone = isWaste ? 'orange' : 'green';
+  const isSale = entry.type === 'sale';
+  const tone = isSale ? 'blue' : isWaste ? 'orange' : 'green';
 
   let left = UNDO_SECONDS;
   const undoLabel = h('span', { class: 'num' }, t('undo', { s: left }));
@@ -42,19 +44,21 @@ export function savedScreen(args) {
     store.deleteEntry(entry.id);
     sync.syncNow();
     toast(t('undone'));
-    if (isWaste) openWasteFromEntry(snapshot, { asNew: true, replace: true, step: 'reason' });
+    if (isSale) openSaleFromEntry(snapshot, { asNew: true, replace: true });
+    else if (isWaste) openWasteFromEntry(snapshot, { asNew: true, replace: true, step: 'reason' });
     else openProductionFromEntry(snapshot, { asNew: true, replace: true });
   }
 
   function another() {
     clearInterval(timer);
-    if (isWaste) resetWasteDraft();
+    if (isSale) resetSaleDraft();
+    else if (isWaste) resetWasteDraft();
     else resetProductionDraft();
-    nav.backToDepth(1); // first screen of the same flow
+    nav.backToFlowStart();
   }
 
   return {
-    flow: isWaste ? t('tileWaste') : t('tileProduction'),
+    flow: isSale ? t('tileSale') : isWaste ? t('tileWaste') : t('tileProduction'),
     tone,
     back: false,
     body: [
@@ -65,7 +69,7 @@ export function savedScreen(args) {
         h('div', { class: 'saved-title' }, t('saved')),
         h('div', { class: 'saved-text' }, describeEntry(entry, cfg)),
         entryBadge(entry.id),
-        isWaste && entry.material ? null : linesList(entry.lines, cfg)
+        isSale || (isWaste && entry.material) ? null : linesList(entry.lines, cfg)
       ),
       isNew ? undoBtn : null,
     ],

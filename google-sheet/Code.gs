@@ -1112,7 +1112,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.4.1';
+const PRISM_VERSION = '0.5.0';
 
 const TAB = {
   materials: 'Materials',
@@ -1125,6 +1125,11 @@ const TAB = {
   phones: 'Phones',
   categories: 'Categories',
   stock: 'Stock',
+  // 0.5.0: sales and prices
+  sales: 'Sales',
+  prices: 'Prices',
+  customers: 'Customers',
+  customerPrices: 'Customer Prices',
 };
 
 // [field, column header]. Phones write by position, so keep this order.
@@ -1170,9 +1175,16 @@ const MAX_PIN_TRIES = 5; // then that person waits LOCK_MINUTES
 const LOCK_MINUTES = 15;
 const INVITE_HOURS = 48;
 const MAX_INVITE_FAILS = 10; // wrong invite codes per hour, from all phones together
-const PIN_LENGTH = { worker: 4, admin: 6 };
+const PIN_LENGTH = { worker: 4, sales: 4, admin: 6 };
+// 'worker' is the production role (the app calls it Production). The Users tab may say Production too.
+function roleOf_(text) {
+  const v = String(text || '').trim();
+  if (/^admin/i.test(v)) return 'admin';
+  if (/^sale/i.test(v)) return 'sales';
+  return 'worker';
+}
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'];
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -1181,6 +1193,15 @@ const TYPE_LABELS = { production: 'Production', waste: 'Waste', stockin: 'Stock 
 // Recipes: these columns are found by their header; every other header is a raw material code.
 const RECIPE_FIXED = ['Product', 'Product (Hindi)', 'Batch note', 'Batch note (Hindi)', 'Category', 'Color'];
 const CATEGORY_HEADERS = ['Category', 'Color'];
+// One row per sale. Price and Amount are filled in by the sheet from the Prices and
+// Customer Prices tabs when the sale is saved; phones never send or see them.
+const SALE_HEADERS = ['Date', 'Time', 'Product', 'Qty', 'Unit', 'Customer', 'Note', 'Sold by', 'Phone', 'Status', 'Price', 'Amount', 'Entry ID', 'Created', 'Updated', 'User ID', 'Sent by', 'Phone ID'];
+const SALE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18]; // every column but Qty, Price, Amount
+const SALE_ID_COL = 13;
+// Kind is Product or Material. Selling price and Cost are for one Unit.
+const PRICE_HEADERS = ['Kind', 'Name', 'Unit', 'Selling price', 'Cost'];
+const CUSTOMER_HEADERS = ['Customer'];
+const CUSTOMER_PRICE_HEADERS = ['Customer', 'Product', 'Price'];
 
 const SETTING_ROWS = [
   ['Report email', '', 'Who gets the daily email. Separate several addresses with commas. Empty = the owner of this sheet.'],
@@ -1608,6 +1629,9 @@ function refuseEntry_(e, found, who, today) {
   }
   if (who.user.role === 'admin') return '';
   if (e.type === 'stock' || (found && found.type === 'stock')) return 'admin-only';
+  // Batches and waste come from production people; a sales login records only sales.
+  const isSale = e.type === 'sale' || (found && found.type === 'sale');
+  if ((who.user.role === 'sales') !== !!isSale) return 'wrong-role';
   if (!found) return '';
   const mine = found.userId ? found.userId === who.user.id : found.worker === who.user.name;
   if (!mine) return 'not-yours';
@@ -2027,7 +2051,7 @@ function readUsers_() {
       id: str_(r[0]),
       name: str_(r[1]),
       name_hi: str_(r[2]),
-      role: /^admin/i.test(str_(r[3])) ? 'admin' : 'worker',
+      role: roleOf_(r[3]),
       pin: str_(r[4]),
       active: !/^n/i.test(str_(r[5])),
       tries: Number(r[6]) || 0,
@@ -2240,7 +2264,7 @@ function savePerson_(req, who) {
   const next = u || { id: nextUserId_(users), pin: '', tries: 0, lockedUntil: '', invite: '', inviteExpires: '', active: true, role: 'worker', name_hi: '' };
   next.name = name;
   if ('name_hi' in req) next.name_hi = String(req.name_hi || '').trim().slice(0, 40);
-  if ('role' in req) next.role = req.role === 'admin' ? 'admin' : 'worker';
+  if ('role' in req) next.role = roleOf_(req.role);
   if ('active' in req) next.active = req.active !== false;
   // There must always be someone who can get in as admin.
   const admins = users.filter((x) => x !== u && x.role === 'admin' && x.active).length + (next.role === 'admin' && next.active ? 1 : 0);
@@ -2374,6 +2398,10 @@ function runAction_(a, req, who) {
   if (a === 'savePerson') return withLock_(() => savePerson_(req, who));
   if (a === 'makeInvite') return withLock_(() => makeInvite_(req));
   if (a === 'revokePhone') return withLock_(() => revokePhone_(req, who));
+  if (a === 'prices') return prices_();
+  if (a === 'savePrice') return withLock_(() => savePrice_(req));
+  if (a === 'saveCustomer') return withLock_(() => saveCustomer_(req));
+  if (a === 'deleteCustomer') return withLock_(() => deleteCustomer_(req));
   return { ok: false, error: 'unknown-action' };
 }
 
@@ -2391,12 +2419,20 @@ function periodReport_(req) {
 }
 
 function handleSync_(req, who) {
-  const entries = Array.isArray(req.entries) ? req.entries.slice(0, 300) : [];
+  const sent = Array.isArray(req.entries) ? req.entries.slice(0, 300) : [];
+  // Sales go to their own tab; everything else is a batch, waste or stock entry.
+  const isSale = (e) => !!e && e.type === 'sale';
+  const entries = sent.filter((e) => !isSale(e));
+  const sales = sent.filter(isSale);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return { ok: false, error: 'busy' };
   let res;
   try {
     res = upsertEntries_(entries, who);
+    if (sales.length) {
+      const sold = upsertSales_(sales, who);
+      res = { saved: res.saved.concat(sold.saved), rejected: res.rejected.concat(sold.rejected) };
+    }
     if (who) {
       const p = who.phone;
       p.lastSync = nowText_();
@@ -2418,7 +2454,245 @@ function handleSync_(req, who) {
   } finally {
     lock.releaseLock();
   }
-  return { ok: true, saved: res.saved, rejected: res.rejected, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
+  const out = { ok: true, saved: res.saved, rejected: res.rejected, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
+  // Customer names and sale units for the sales screens. Never any price.
+  if (who && who.user.role !== 'worker') out.sales = salesLists_();
+  return out;
+}
+
+// ---------------- sales and prices (0.5.0) ----------------
+// Sales people record product, quantity, customer and date. They never send or see
+// a price: the sheet looks it up (the customer's own price, else the product's
+// selling price) and writes it beside the sale. Only the admin reads or sets prices.
+
+function tabRows_(key, headers) {
+  const sh = ensureSheet_(getSS_(), TAB[key], headers);
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, headers.length).getValues();
+}
+
+// A price or cost typed by the admin: '' (none) or a number that is not negative.
+function money_(v) {
+  if (v === '' || v == null) return '';
+  const n = Number(v);
+  return isNaN(n) || n < 0 ? '' : Math.round(n * 100) / 100;
+}
+
+function sameName_(a, b) {
+  return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+}
+
+function readPrices_() {
+  const out = { product: {}, material: {} };
+  tabRows_('prices', PRICE_HEADERS).forEach((r, i) => {
+    const name = str_(r[1]);
+    if (!name) return;
+    const kind = /^m/i.test(str_(r[0])) ? 'material' : 'product';
+    out[kind][name] = { row: i + 2, unit: str_(r[2]), sell: money_(r[3]), cost: money_(r[4]) };
+  });
+  return out;
+}
+
+function readCustomers_() {
+  const list = [];
+  tabRows_('customers', CUSTOMER_HEADERS).forEach((r, i) => {
+    const name = str_(r[0]);
+    if (name && !list.some((c) => sameName_(c.name, name))) list.push({ name, row: i + 2 });
+  });
+  return list;
+}
+
+// { customer name (lower case): { product: price } }
+function readCustomerPrices_() {
+  const out = {};
+  tabRows_('customerPrices', CUSTOMER_PRICE_HEADERS).forEach((r) => {
+    const c = str_(r[0]).toLowerCase();
+    const p = str_(r[1]);
+    const v = money_(r[2]);
+    if (!c || !p || v === '') return;
+    (out[c] = out[c] || {})[p] = v;
+  });
+  return out;
+}
+
+// What a sales login may know: customer names, and the unit each product is sold in.
+function salesLists_() {
+  const prices = readPrices_().product;
+  const units = {};
+  Object.keys(prices).forEach((name) => {
+    if (prices[name].unit) units[name] = prices[name].unit;
+  });
+  return { customers: readCustomers_().map((c) => c.name), units };
+}
+
+// Everything on the admin's Prices screen.
+function prices_() {
+  const config = readConfig_();
+  const prices = readPrices_();
+  const byCustomer = readCustomerPrices_();
+  return {
+    ok: true,
+    products: config.products.map((p) => {
+      const x = prices.product[p.name] || {};
+      return { name: p.name, name_hi: p.name_hi, color: p.color, category: p.category, unit: x.unit || 'kg', sell: x.sell === undefined ? '' : x.sell, cost: x.cost === undefined ? '' : x.cost };
+    }),
+    materials: config.materials.map((m) => {
+      const x = prices.material[m.code] || {};
+      return { code: m.code, name: m.name, name_hi: m.name_hi, unit: m.unit || 'kg', cost: x.cost === undefined ? '' : x.cost };
+    }),
+    customers: readCustomers_().map((c) => ({ name: c.name, prices: byCustomer[c.name.toLowerCase()] || {} })),
+    config,
+  };
+}
+
+function savePrice_(req) {
+  const kind = req.kind === 'material' ? 'material' : 'product';
+  const name = String(req.name || '').trim();
+  const config = readConfig_();
+  const known = kind === 'material' ? config.materials.some((m) => m.code === name) : config.products.some((p) => p.name === name);
+  if (!known) return { ok: false, error: 'unknown-item' };
+  const old = readPrices_()[kind][name] || {};
+  const material = kind === 'material' ? config.materials.filter((m) => m.code === name)[0] : null;
+  const unit = material ? material.unit || 'kg' : String('unit' in req ? req.unit : old.unit || 'kg').trim().slice(0, 12) || 'kg';
+  const sell = kind === 'material' ? '' : money_('sell' in req ? req.sell : old.sell);
+  const cost = money_('cost' in req ? req.cost : old.cost);
+  const sh = ensureSheet_(getSS_(), TAB.prices, PRICE_HEADERS);
+  writeRows_(sh, old.row || sh.getLastRow() + 1, [[kind === 'material' ? 'Material' : 'Product', name, unit, sell, cost]], [1, 2, 3]);
+  return prices_();
+}
+
+function addCustomer_(name) {
+  const sh = ensureSheet_(getSS_(), TAB.customers, CUSTOMER_HEADERS);
+  writeRows_(sh, sh.getLastRow() + 1, [[name]], [1]);
+}
+
+function dropCustomerPrices_(name) {
+  const sh = ensureSheet_(getSS_(), TAB.customerPrices, CUSTOMER_PRICE_HEADERS);
+  if (sh.getLastRow() < 2) return;
+  const names = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+  for (let i = names.length - 1; i >= 0; i--) if (sameName_(names[i][0], name)) sh.deleteRow(i + 2);
+}
+
+// Adds or renames a customer, and (when "prices" is given) replaces their own prices.
+function saveCustomer_(req) {
+  const name = String(req.name || '').trim().slice(0, 60);
+  if (!name) return { ok: false, error: 'no-name' };
+  const was = String(req.was || '').trim();
+  const customers = readCustomers_();
+  const old = was ? customers.filter((c) => sameName_(c.name, was))[0] : null;
+  if (was && !old) return { ok: false, error: 'unknown-customer' };
+  if (customers.some((c) => c !== old && sameName_(c.name, name))) return { ok: false, error: 'name-taken' };
+  let prices = req.prices && typeof req.prices === 'object' ? req.prices : null;
+  if (old) {
+    if (!prices && old.name !== name) prices = readCustomerPrices_()[old.name.toLowerCase()] || {};
+    if (old.name !== name) writeRows_(ensureSheet_(getSS_(), TAB.customers, CUSTOMER_HEADERS), old.row, [[name]], [1]);
+  } else {
+    addCustomer_(name);
+  }
+  if (prices) {
+    if (old) dropCustomerPrices_(old.name);
+    const products = readConfig_().products.map((p) => p.name);
+    const rows = Object.keys(prices)
+      .filter((p) => products.indexOf(p) >= 0 && money_(prices[p]) !== '')
+      .map((p) => [name, p, money_(prices[p])]);
+    const sh = ensureSheet_(getSS_(), TAB.customerPrices, CUSTOMER_PRICE_HEADERS);
+    writeRows_(sh, sh.getLastRow() + 1, rows, [1, 2]);
+  }
+  return Object.assign(prices_(), { saved: name });
+}
+
+// Sales already recorded keep the customer's name and the price they were saved with.
+function deleteCustomer_(req) {
+  const name = String(req.name || '').trim();
+  const c = readCustomers_().filter((x) => sameName_(x.name, name))[0];
+  if (!c) return { ok: false, error: 'unknown-customer' };
+  ensureSheet_(getSS_(), TAB.customers, CUSTOMER_HEADERS).deleteRow(c.row);
+  dropCustomerPrices_(c.name);
+  return prices_();
+}
+
+function cleanSale_(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').slice(0, 64);
+  if (!id) return null;
+  const s = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+  return {
+    id,
+    type: 'sale',
+    date: safeDate_(raw.date),
+    time: s(raw.time, 5),
+    product: s(raw.product, 120),
+    qty: Math.max(0, Number(raw.qty) || 0),
+    customer: s(raw.customer, 60),
+    note: s(raw.note, 300),
+    worker: s(raw.worker, 60),
+    phone: s(raw.phone, 60),
+    userId: s(raw.userId, 20),
+    status: raw.status === 'deleted' ? 'deleted' : 'ok',
+    createdAt: s(raw.createdAt, 30),
+    updatedAt: s(raw.updatedAt, 30),
+  };
+}
+
+function upsertSales_(rawSales, who) {
+  const saved = [];
+  const rejected = [];
+  const incoming = {};
+  rawSales.forEach((raw) => {
+    const e = cleanSale_(raw);
+    if (e && (!incoming[e.id] || incoming[e.id].updatedAt <= e.updatedAt)) incoming[e.id] = e;
+  });
+  // A phone that has not logged in can never record a sale.
+  if (!who) {
+    Object.keys(incoming).forEach((id) => rejected.push({ id, error: 'login-needed' }));
+    return { saved, rejected };
+  }
+  const sh = ensureSheet_(getSS_(), TAB.sales, SALE_HEADERS);
+  checkHeaders_(sh, SALE_HEADERS);
+  const existing = {};
+  tabRows_('sales', SALE_HEADERS).forEach((r, i) => {
+    const id = str_(r[SALE_ID_COL - 1]);
+    if (id) existing[id] = { row: i + 2, type: 'sale', date: str_(r[0]), worker: str_(r[7]), createdAt: str_(r[13]), updatedAt: str_(r[14]), userId: str_(r[15]), product: str_(r[2]), customer: str_(r[5]), price: money_(r[10]) };
+  });
+  const users = readUsers_();
+  const today = todayText_();
+  const prices = readPrices_().product;
+  const byCustomer = readCustomerPrices_();
+  const customers = readCustomers_();
+  const toAppend = [];
+  Object.keys(incoming).forEach((id) => {
+    const e = incoming[id];
+    const found = existing[id];
+    if (found && found.updatedAt && found.updatedAt >= e.updatedAt) {
+      saved.push(id);
+      return;
+    }
+    const why = refuseEntry_(e, found, who, today);
+    if (why) {
+      rejected.push({ id, error: why });
+      return;
+    }
+    saved.push(id);
+    stampEntry_(e, found, who, users);
+    // A customer typed for the first time joins the Customers tab, spelled as first typed.
+    const known = customers.filter((c) => sameName_(c.name, e.customer))[0];
+    if (known) e.customer = known.name;
+    else if (e.customer && e.status !== 'deleted') {
+      addCustomer_(e.customer);
+      customers.push({ name: e.customer });
+    }
+    const item = prices[e.product] || {};
+    const own = (byCustomer[e.customer.toLowerCase()] || {})[e.product];
+    // Changing the quantity or date of a sale keeps the price it was sold at.
+    const samePrice = found && found.price !== '' && found.product === e.product && sameName_(found.customer, e.customer);
+    const price = samePrice ? found.price : own !== undefined ? own : item.sell === undefined ? '' : item.sell;
+    const amount = price === '' ? '' : Math.round(price * e.qty * 100) / 100;
+    const row = [e.date, e.time, e.product, e.qty, item.unit || 'kg', e.customer, e.note, e.worker, e.phone, e.status === 'deleted' ? 'DELETED' : 'OK', price, amount, e.id, e.createdAt, e.updatedAt, e.userId, e.sentBy, e.phoneId];
+    if (found) writeRows_(sh, found.row, [row], SALE_TEXT_COLS);
+    else toAppend.push(row);
+  });
+  writeRows_(sh, sh.getLastRow() + 1, toAppend, SALE_TEXT_COLS);
+  return { saved, rejected };
 }
 
 // ---------------- weekly backup ----------------
@@ -2434,7 +2708,7 @@ function handleSync_(req, who) {
 // Material Use and Stock are left out: the script works both out from Entries.
 // Settings is left out as well, because it holds the secret key. Users goes without
 // its PIN and Invite code columns, and Phones (which holds the tokens) not at all.
-const BACKUP_TABS = ['entries', 'materials', 'recipes', 'users', 'categories'];
+const BACKUP_TABS = ['entries', 'materials', 'recipes', 'users', 'categories', 'sales', 'prices', 'customers', 'customerPrices'];
 const BACKUP_BLANK = { users: ['PIN', 'Invite code'] };
 
 function csvCell_(v) {
@@ -2750,6 +3024,10 @@ function setup() {
   ensureSheet_(ss, TAB.use, USE_HEADERS);
   addMissingHeaders_(ensureSheet_(ss, TAB.phones, PHONE_HEADERS), PHONE_HEADERS);
   ensureSheet_(ss, TAB.stock, STOCK_HEADERS);
+  ensureSheet_(ss, TAB.sales, SALE_HEADERS);
+  ensureSheet_(ss, TAB.prices, PRICE_HEADERS);
+  ensureSheet_(ss, TAB.customers, CUSTOMER_HEADERS);
+  ensureSheet_(ss, TAB.customerPrices, CUSTOMER_PRICE_HEADERS);
 
   const blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);

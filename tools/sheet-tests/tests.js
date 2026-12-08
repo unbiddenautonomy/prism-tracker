@@ -388,7 +388,7 @@ var backupMail = __mail[__mail.length - 1];
 check('its subject says the day and how many entries', /backup - \d{4}-\d{2}-\d{2} \(\d+ entries\)$/.test(backupMail.subject), backupMail.subject);
 var attached = (backupMail.attachments || []).map(function (f) { return f.getName(); });
 check('the tabs that cannot be worked out again are attached',
-  attached.length === 5 && attached.some(function (n) { return n.indexOf('Entries-') === 0; }) && attached.some(function (n) { return n.indexOf('Recipes-') === 0; }) &&
+  attached.length === 9 && attached.some(function (n) { return n.indexOf('Sales-') === 0; }) && attached.some(function (n) { return n.indexOf('Entries-') === 0; }) && attached.some(function (n) { return n.indexOf('Recipes-') === 0; }) &&
   attached.some(function (n) { return n.indexOf('Materials-') === 0; }) && attached.some(function (n) { return n.indexOf('Users-') === 0; }) &&
   attached.some(function (n) { return n.indexOf('Categories-') === 0; }), attached);
 check('the derived tabs are NOT attached', !attached.some(function (n) { return /^(Material-Use|Stock)-/.test(n); }), attached);
@@ -605,6 +605,70 @@ setSetting_('Old phones allowed until', addDays(today, -1));
 check('after the date, an old phone must log in', oldSync([]).error === 'login-needed');
 check('and the silent update stops too', post({ key: s.key, action: 'upgrade', worker: 'Worker Two', phoneId: 'w2-old-phone-2' }).error === 'login-needed');
 check('a phone that updated in time stays logged in after the date', as(up.token, { action: 'sync', entries: [] }).ok);
+
+// a sales login: its own role, and it cannot log batches or waste
+var sp = as(adminTok, { action: 'savePerson', name: 'Seller', role: 'sales' });
+check('the admin adds a sales person', sp.ok && userRow(sp.saved)[3] === 'sales', sp);
+var sinv = as(adminTok, { action: 'makeInvite', id: sp.saved });
+var sjoin = post({ key: s.key, action: 'join', code: sinv.code, pin: '8642', phoneId: 'sales-phone-0001', phone: 'Sales phone', appVersion: '0.5.0' });
+check('a sales person joins with a 4-digit PIN', sjoin.ok && sjoin.me.role === 'sales' && sjoin.me.pinLength === 4, sjoin);
+check('a sales person cannot open reports or stock', as(sjoin.token, { action: 'report' }).error === 'admin-only' && as(sjoin.token, { action: 'stock' }).error === 'admin-only');
+var sres = as(sjoin.token, { action: 'sync', entries: [mk('s-batch', { type: 'production', product: 'Y111', batches: 1, time: '21:30', lines: [{ material: 'S1', qty: 1, unit: 'kg' }] })] });
+check('a sales person cannot log a batch', sres.ok && sres.rejected.length === 1 && sres.rejected[0].error === 'wrong-role' && !entryRow('s-batch'), sres);
+// sales and prices (0.5.0)
+var w2inv = as(adminTok, { action: 'makeInvite', id: 'u2' });
+var w2Tok = post({ key: s.key, action: 'join', code: w2inv.code, pin: '1357', phoneId: 'w2-sales-test-01', phone: 'W2', appVersion: '0.5.0' }).token;
+function saleRow(id) { return rows('Sales').filter(function (r) { return r[12] === id; })[0]; }
+function sale(id, o) { return Object.assign({ id: id, type: 'sale', date: today, time: '12:00', product: 'Y111', qty: 10, customer: 'Acme Paints', createdAt: today + 'T06:30:00.000Z', updatedAt: today + 'T06:30:00.000Z' }, o || {}); }
+['prices', 'savePrice', 'saveCustomer', 'deleteCustomer'].forEach(function (a) {
+  check('a sales person cannot ' + a, as(sjoin.token, { action: a, name: 'Y111', kind: 'product', sell: 1 }).error === 'admin-only');
+  check('a worker cannot ' + a, as(w2Tok, { action: a, name: 'Y111', kind: 'product', sell: 1 }).error === 'admin-only');
+});
+var pr0 = as(adminTok, { action: 'prices' });
+check('the admin sees every product and raw material, with no prices yet', pr0.ok && pr0.products.length === readConfig_().products.length && pr0.materials.length === readConfig_().materials.length && pr0.products[0].sell === '' && pr0.products[0].unit === 'kg', pr0.products && pr0.products[0]);
+var pr1 = as(adminTok, { action: 'savePrice', kind: 'product', name: 'Y111', unit: 'bag', sell: 120.5, cost: 80 });
+var y111 = pr1.products.filter(function (p) { return p.name === 'Y111'; })[0];
+check('the admin sets a product\'s selling price, cost and unit', pr1.ok && y111.sell === 120.5 && y111.cost === 80 && y111.unit === 'bag' && rows('Prices').length === 1, y111);
+as(adminTok, { action: 'savePrice', kind: 'product', name: 'Y111', sell: 125 });
+check('changing one number keeps the others and the same row', rows('Prices').length === 1 && rows('Prices')[0].join() === 'Product,Y111,bag,125,80', rows('Prices'));
+check('a negative price is not kept', as(adminTok, { action: 'savePrice', kind: 'product', name: 'Y111', sell: 125, cost: -5 }).products.filter(function (p) { return p.name === 'Y111'; })[0].cost === '');
+as(adminTok, { action: 'savePrice', kind: 'product', name: 'Y111', cost: 80 });
+var pm = as(adminTok, { action: 'savePrice', kind: 'material', name: 'S1', cost: 42, sell: 99, unit: 'ton' });
+var s1 = pm.materials.filter(function (m) { return m.code === 'S1'; })[0];
+check('a raw material gets a cost only, in its own unit', pm.ok && s1.cost === 42 && rows('Prices')[1].join() === 'Material,S1,' + s1.unit + ',,42', rows('Prices')[1]);
+check('a price for an unknown product is refused', as(adminTok, { action: 'savePrice', kind: 'product', name: 'Nope', sell: 1 }).error === 'unknown-item');
+var c1 = as(adminTok, { action: 'saveCustomer', name: 'Acme Paints', prices: { Y111: 110, Nope: 5 } });
+check('the admin adds a customer with their own price', c1.ok && c1.customers.length === 1 && c1.customers[0].prices.Y111 === 110 && rows('Customer Prices').length === 1, c1.customers);
+check('two customers cannot share a name', as(adminTok, { action: 'saveCustomer', name: 'acme paints' }).error === 'name-taken');
+
+var ss1 = as(sjoin.token, { action: 'sync', entries: [sale('sale-1'), sale('sale-2', { customer: 'New Shop', qty: 4 }), sale('sale-3', { customer: 'ACME PAINTS', product: 'Pink7', qty: 2 })] });
+check('a sales person records sales', ss1.ok && ss1.saved.length === 3 && !ss1.rejected.length && rows('Sales').length === 3, ss1);
+check('sales never land in the Entries tab', !entryRow('sale-1'));
+check('the sheet fills in the customer\'s own price and the amount', saleRow('sale-1')[10] === 110 && saleRow('sale-1')[11] === 1100 && saleRow('sale-1')[4] === 'bag', saleRow('sale-1'));
+check('another customer gets the normal selling price', saleRow('sale-2')[10] === 125 && saleRow('sale-2')[11] === 500, saleRow('sale-2'));
+check('a product with no price is saved with the price left empty', saleRow('sale-3')[10] === '' && saleRow('sale-3')[11] === '' && saleRow('sale-3')[5] === 'Acme Paints', saleRow('sale-3'));
+check('a new customer name joins the Customers tab', rows('Customers').map(function (r) { return r[0]; }).join() === 'Acme Paints,New Shop');
+check('the sale is in the sales person\'s name', saleRow('sale-1')[7] === 'Seller' && saleRow('sale-1')[15] === sp.saved && saleRow('sale-1')[17] === 'sales-phone-0001');
+check('a sales reply carries customer names and units but no price', ss1.sales && ss1.sales.customers.join() === 'Acme Paints,New Shop' && ss1.sales.units.Y111 === 'bag' && JSON.stringify(ss1).indexOf('110') < 0 && JSON.stringify(ss1).indexOf('125') < 0, ss1.sales);
+check('a worker\'s reply has no customer list', !('sales' in as(w2Tok, { action: 'sync', entries: [] })));
+check('a worker cannot record a sale', as(w2Tok, { action: 'sync', entries: [sale('sale-w')] }).rejected[0].error === 'wrong-role' && !saleRow('sale-w'));
+check('a phone that is not logged in cannot record a sale', oldSyncSale().error === 'login-needed' || oldSyncSale().rejected[0].error === 'login-needed');
+function oldSyncSale() { return post({ key: s.key, action: 'sync', phone: 'Old', worker: 'Worker Two', entries: [sale('sale-old')] }); }
+as(adminTok, { action: 'savePrice', kind: 'product', name: 'Y111', sell: 200 });
+as(adminTok, { action: 'saveCustomer', name: 'Acme Paints', was: 'Acme Paints', prices: { Y111: 150 } });
+var ss2 = as(sjoin.token, { action: 'sync', entries: [sale('sale-1', { qty: 20, updatedAt: today + 'T07:00:00.000Z' }), sale('sale-2', { status: 'deleted', updatedAt: today + 'T07:00:00.000Z' }), sale('sale-4')] });
+check('changing a sale\'s quantity keeps the price it was sold at', ss2.saved.length === 3 && saleRow('sale-1')[3] === 20 && saleRow('sale-1')[10] === 110 && saleRow('sale-1')[11] === 2200 && rows('Sales').length === 4, saleRow('sale-1'));
+check('a new sale uses the new price', saleRow('sale-4')[10] === 150);
+check('a deleted sale is marked, not removed', saleRow('sale-2')[9] === 'DELETED');
+var adminSale = as(adminTok, { action: 'sync', entries: [sale('sale-1', { qty: 30, updatedAt: today + 'T08:00:00.000Z' }), sale('sale-a', { customer: 'New Shop' })] });
+check('the admin can change anyone\'s sale and record their own', adminSale.saved.length === 2 && saleRow('sale-1')[3] === 30 && saleRow('sale-1')[7] === 'Seller' && saleRow('sale-a')[7] === 'Admin', saleRow('sale-a'));
+var ren = as(adminTok, { action: 'saveCustomer', name: 'Acme Paints Ltd', was: 'Acme Paints' });
+check('renaming a customer keeps their prices', ren.ok && ren.customers[0].name === 'Acme Paints Ltd' && ren.customers[0].prices.Y111 === 150 && rows('Customer Prices')[0][0] === 'Acme Paints Ltd', ren.customers);
+var delc = as(adminTok, { action: 'deleteCustomer', name: 'New Shop' });
+check('deleting a customer leaves their past sales alone', delc.ok && delc.customers.length === 1 && saleRow('sale-a')[5] === 'New Shop');
+check('stock is not touched by sales', !rows('Material Use').some(function (r) { return /^sale-/.test(r[9]); }));
+
+check('"Production" in the Users tab means the worker role', roleOf_('Production') === 'worker' && roleOf_('Sales') === 'sales' && roleOf_('Admin') === 'admin');
 
 // an existing sheet from before 0.4.0 is moved over by "Set up / repair"
 var keepSs = __ss.sheets;

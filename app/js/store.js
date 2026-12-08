@@ -8,6 +8,7 @@ const KEYS = {
   settings: 'prism.settings.v1',
   sheetConfig: 'prism.sheetConfig.v1',
   stock: 'prism.stock.v1',
+  sales: 'prism.sales.v1', // { customers: [names], units: { product: unit } } – never a price
   session: 'prism.session.v1', // { token, user: { id, name, name_hi, role, pinLength }, pinCheck, at }
 };
 const KEEP_SENT_DAYS = 62; // entries already in the sheet are kept on the phone this long
@@ -139,6 +140,27 @@ export function getStockCache() {
   return c && Array.isArray(c.stock) ? c : null;
 }
 
+// Customer names and the unit each product is sold in, from the sheet (sales and admin logins).
+export function getSalesLists() {
+  const v = read(KEYS.sales, null) || {};
+  return { customers: Array.isArray(v.customers) ? v.customers : [], units: v.units && typeof v.units === 'object' ? v.units : {} };
+}
+
+export function setSalesLists(lists) {
+  if (!lists) return;
+  write(KEYS.sales, { customers: lists.customers || [], units: lists.units || {} });
+}
+
+export function saleUnit(product) {
+  return getSalesLists().units[product] || 'kg';
+}
+
+// Sales need the Sheet script from 0.5.0: an older one would file a sale as a batch.
+export function sheetTakesSales() {
+  const m = /^(\d+)\.(\d+)/.exec(String(settings.sheetVersion || ''));
+  return !!m && (Number(m[1]) > 0 || Number(m[2]) >= 5);
+}
+
 export function setStockCache(stock, date) {
   write(KEYS.stock, { stock, date, at: new Date().toISOString() });
 }
@@ -161,6 +183,11 @@ export function currentUser() {
 
 export function isAdmin() {
   return !!session && session.user.role === 'admin';
+}
+
+// 'admin', 'sales' or 'worker' (production).
+export function role() {
+  return session ? session.user.role : '';
 }
 
 export function phoneId() {
@@ -200,6 +227,7 @@ export function clearSession() {
   try {
     localStorage.removeItem(KEYS.session);
     localStorage.removeItem(KEYS.stock);
+    localStorage.removeItem(KEYS.sales);
   } catch (e) {
     /* ignore */
   }
@@ -344,7 +372,9 @@ export function deleteEntry(id) {
 }
 
 export function pendingEntries() {
-  return entries.filter((e) => e.sentUpdatedAt !== e.updatedAt);
+  const sales = sheetTakesSales();
+  // Sales wait on the phone until the sheet can take them.
+  return entries.filter((e) => e.sentUpdatedAt !== e.updatedAt && (sales || e.type !== 'sale'));
 }
 
 // The sheet refused these ([{ id, error }]). They stop being sent, and Today's
@@ -390,10 +420,13 @@ export function isMine(e) {
 
 // Entries made on this phone today (or made today for yesterday), newest first.
 // A worker sees their own; an admin sees everything on the phone.
-export function todayEntries() {
+// kind 'sale' gives today's sales; anything else gives batches, waste and stock.
+export function todayEntries(kind) {
   const today = localYmd();
   const admin = isAdmin();
+  const wantSales = kind === 'sale';
   return entries
+    .filter((e) => (e.type === 'sale') === wantSales)
     .filter((e) => e.status !== 'deleted' && (e.date === today || localYmd(new Date(e.createdAt)) === today))
     .filter((e) => admin || isMine(e))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
