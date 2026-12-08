@@ -112,8 +112,9 @@ async function upgrade(url, key) {
     return true;
   } catch (err) {
     const msg = String((err && err.message) || err);
-    // The sheet said no (or is too old to know the word): the person logs in instead.
-    if (msg === 'login-needed' || msg === 'unknown-action') store.clearSession();
+    // The sheet said no: the person logs in instead. A sheet still on the old script
+    // doesn't know the word yet; keep the phone as it is and try again next sync.
+    if (msg === 'login-needed') store.clearSession();
     throw err;
   }
 }
