@@ -23,7 +23,7 @@ The website never contains recipes or the secret key. Phones get the recipes fro
 2. **Create a free Cloudflare account** at **dash.cloudflare.com/sign-up** and confirm your email.
 3. **Start the upload:** in the Cloudflare dashboard, open **Workers & Pages** → **Create application** → **Get started** → **Drag and drop your files**.
 4. **Pick a project name,** for example `prism-tracker`. Your link looks like **`https://prism-tracker.<your-account>.workers.dev`**.
-   **Your link:** https://prism-tracker.workiket.workers.dev (admins: https://prism-tracker.workiket.workers.dev/admin)
+   **Your link:** https://prism-tracker.unbidden.workers.dev (admins: https://prism-tracker.unbidden.workers.dev/admin)
 5. **Upload:** drag **`prism-website.zip`** into the upload box → **Deploy site**.
 6. **Check it:** open the link on the Mac. You should see the Prism "Who are you?" screen.
 
@@ -55,11 +55,11 @@ Phones pick up the new version the next time they open the app with internet. If
 4. Connect it to the Sheet (owner does this once per phone):
    1. On the "Who are you?" screen, tap **My name is not in the list**, type any name and save. (The workers' real names are not on the website; they arrive with the recipes in the next step.)
    2. Tap **Settings** and enter the PIN.
-   3. Paste the **Sheet link** and the **Secret key**.
+   3. The **Sheet link** is already filled in. Type the **Secret key** (from the Sheet's Settings tab).
    4. Tap **Save and test**. You should see ✓ Connected.
    5. The products and the worker names appear. Tap **Change** next to the name and pick the right worker.
 
-**Tip:** send yourself the Sheet link and key on WhatsApp, copy-paste them on the phone, then delete the message.
+**Tip:** send yourself the key on WhatsApp, copy-paste it on the phone, then delete the message.
 
 ---
 
@@ -68,7 +68,7 @@ Phones pick up the new version the next time they open the app with internet. If
 1. Open **`https://<your-link>/admin`** in **Safari**. Note the `/admin` on the end.
 2. Tap **Share** (the square with an arrow) → **Add to Home Screen** → **Add**. A colorful **Prism Admin** icon appears.
 3. Open Prism Admin **from that icon**. The iPhone keeps home-screen apps separate from Safari, so do the next step inside the icon app.
-4. Tap **Settings** → PIN → paste the **Sheet link** and **Secret key** → **Save and test**.
+4. Tap **Settings** → PIN → type the **Secret key** (the Sheet link is already filled in) → **Save and test**.
 
 Reports now show every phone's entries. The daily email keeps coming from Google as before.
 
@@ -92,7 +92,7 @@ Admins on Android can do the same in Chrome with the `/admin` link.
 
 ## Safety
 
-- **What's on the website:** only the app's screens, the raw material codes and the default PIN. No recipes, no worker names, no secret key. Without the key, someone who finds the link sees an empty app that can't send or read anything. The website also asks search engines to stay away, so the link has to be shared to be found.
+- **What's on the website:** only the app's screens, the raw material codes, the default PIN and the Sheet link. No recipes, no worker names, no secret key. Without the key, someone who finds the link sees an empty app that can't send or read anything. The website also asks search engines to stay away, so the link has to be shared to be found.
 - **Secret key:** keep it private.
   - **If it leaks:** change **Secret key** in the Sheet's **Settings** tab, then enter the new key on each phone.
   - **Each phone stores its own copy.** On a phone that leaves the company, open Settings → **Disconnect**.
