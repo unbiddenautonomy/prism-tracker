@@ -2,7 +2,7 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.4.1';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
@@ -277,6 +277,11 @@ export async function deleteProduct(name) {
 // Month's entries from every phone, for the Report screen.
 export async function fetchReport(day) {
   return call({ action: 'report', day });
+}
+
+// Month or year totals, worked out by the Sheet (admin only, like the daily report).
+export async function fetchPeriodReport(period, key) {
+  return call({ action: 'report', period, periodKey: key });
 }
 
 // ---- Logging in ----

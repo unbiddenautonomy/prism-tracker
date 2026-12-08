@@ -17,6 +17,7 @@ import html
 import json
 import os
 import random
+import re
 import socket
 import threading
 import time
@@ -370,6 +371,20 @@ def handle_mock(req):
             save_db(db)
         return {"ok": True, "saved": saved, "rejected": rejected, "config": sheet_config(db), "version": FAKE_VERSION,
                 "serverTime": datetime.datetime.utcnow().isoformat() + "Z", "me": me(u)}
+    if action == "report" and req.get("period") in ("month", "year"):
+        # Month or year: the real Sheet adds the totals up itself; this mock sends the
+        # entries and the phone adds them up with the same code (buildPeriodReport).
+        period = req["period"]
+        today = datetime.date.today().isoformat()
+        key = str(req.get("periodKey") or "")
+        if not re.match(r"^\d{4}-(0[1-9]|1[0-2])$" if period == "month" else r"^\d{4}$", key):
+            key = today[:7] if period == "month" else today[:4]
+        db = load_db()
+        cfg = sheet_config(db)
+        entries = [e for e in db["entries"].values() if str(e.get("date", "")).startswith(key)]
+        end = min(today, key + "-31" if period == "month" else key + "-12-31")
+        stock = compute_stock(list(db["entries"].values()), cfg, end) if key <= today[:len(key)] else None
+        return {"ok": True, "period": period, "periodKey": key, "entries": entries, "config": cfg, "stock": stock, "today": today}
     if action == "report":
         day = str(req.get("day") or datetime.date.today().isoformat())
         month = day[:7]

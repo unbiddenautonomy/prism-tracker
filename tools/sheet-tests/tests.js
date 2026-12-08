@@ -153,6 +153,21 @@ var p2m = model.month.materials.filter(function (m) { return m.code === 'P2'; })
 check('P2 month: 0.5 + 0.4 used, 0.1 wasted', p2m.used === 0.9 && p2m.wasted === 0.1 && p2m.total === 1, p2m);
 check('reason read back as key', model.month.reasons.length === 1 && model.month.reasons[0].reason === 'failed', model.month.reasons);
 
+// 10b. month and year reports: totals worked out by the sheet, no entries sent
+var mrep = post({ key: s.key, token: adminTok, action: 'report', period: 'month', periodKey: today.slice(0, 7) });
+check('month report answers with totals, not entries', mrep.ok && mrep.period === 'month' && mrep.report && !mrep.entries, mrep);
+check('month totals match the daily report\'s month', mrep.report.total.batches === model.month.batches && mrep.report.total.wasteCount === model.month.wasteCount, mrep.report && mrep.report.total);
+check('month has one column per day, counted up to today', mrep.report.series.slots.length >= 28 && mrep.report.series.upTo === Number(today.slice(8, 10)) && mrep.report.to === today, mrep.report.series.upTo);
+check('month report carries stock at its end', Array.isArray(mrep.report.stock));
+var yrep = post({ key: s.key, token: adminTok, action: 'report', period: 'year', periodKey: today.slice(0, 4) });
+check('year report: 12 months, same batches as this month', yrep.ok && yrep.report.series.slots.length === 12 && yrep.report.total.batches === model.month.batches && yrep.report.series.batches[Number(today.slice(5, 7)) - 1] === model.month.batches, yrep.report && yrep.report.series);
+check('year report leaves out the per-entry waste list', yrep.report.total.waste.length === 0 && yrep.report.total.wasteCount === model.month.wasteCount);
+var lastYear = post({ key: s.key, token: adminTok, action: 'report', period: 'year', periodKey: String(Number(today.slice(0, 4)) - 1) });
+check('an empty year is zero, not an error', lastYear.ok && lastYear.report.total.batches === 0 && lastYear.report.workDays === 0, lastYear.report && lastYear.report.total);
+var junk = post({ key: s.key, token: adminTok, action: 'report', period: 'month', periodKey: '2026-13' });
+check('a bad month falls back to this month', junk.ok && junk.periodKey === today.slice(0, 7), junk.periodKey);
+check('the daily report is unchanged without a period', post({ key: s.key, token: adminTok, action: 'report', day: today }).entries.length === 5);
+
 // 11. sheet-column guard
 var en = sheet('Entries');
 en.getRange(1, 1).setValue('Day');
@@ -489,6 +504,10 @@ check('the login screen now lists the worker', post({ key: s.key, action: 'hello
 
 ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'].forEach(function (a) {
   check('a worker cannot ' + a, as(wTok, { action: a, name: 'X', id: 'u1', material: 'S2', value: 1, recipe: { S1: 1 } }).error === 'admin-only');
+});
+['month', 'year'].forEach(function (period) {
+  var r = as(wTok, { action: 'report', period: period, periodKey: period === 'year' ? today.slice(0, 4) : today.slice(0, 7) });
+  check('a worker cannot see the ' + period + ' report', r.error === 'admin-only' && !r.report, r);
 });
 
 var wres = as(wTok, { action: 'sync', phone: 'Salim phone', appVersion: '0.4.0', entries: [

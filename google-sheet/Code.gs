@@ -410,6 +410,16 @@ const REPORT_TEXT = {
     lowStock: 'Low stock',
     lowLine: '{left} left, alert below {alert}',
     lowAction: 'Add stock in the Prism Admin app when new material arrives.',
+    // Month and year reports (0.4.1)
+    monthTitle: 'Monthly report',
+    yearTitle: 'Yearly report',
+    batchesPeriod: 'Batches',
+    wastePeriod: 'Waste entries',
+    perWorkDay: 'Batches per working day',
+    workDays: '{n} working days',
+    byDay: 'Batches by day',
+    byMonth: 'Batches by month',
+    stockNow: 'Raw material stock, end of {date}',
   },
   hi: {
     title: '\u0926\u0948\u0928\u093f\u0915 \u0930\u093f\u092a\u094b\u0930\u094d\u091f',
@@ -465,6 +475,16 @@ const REPORT_TEXT = {
     lowStock: '\u0938\u094d\u091f\u0949\u0915 \u0915\u092e \u0939\u0948',
     lowLine: '{left} \u092c\u091a\u093e, \u091a\u0947\u0924\u093e\u0935\u0928\u0940 {alert} \u0938\u0947 \u0915\u092e \u092a\u0930',
     lowAction: '\u0928\u092f\u093e \u092e\u093e\u0932 \u0906\u0928\u0947 \u092a\u0930 Prism Admin \u0910\u092a \u092e\u0947\u0902 \u0938\u094d\u091f\u0949\u0915 \u091c\u094b\u0921\u093c\u0947\u0902\u0964',
+    // \u092e\u0939\u0940\u0928\u0947 \u0914\u0930 \u0938\u093e\u0932 \u0915\u0940 \u0930\u093f\u092a\u094b\u0930\u094d\u091f (0.4.1)
+    monthTitle: '\u092e\u0939\u0940\u0928\u0947 \u0915\u0940 \u0930\u093f\u092a\u094b\u0930\u094d\u091f',
+    yearTitle: '\u0938\u093e\u0932 \u0915\u0940 \u0930\u093f\u092a\u094b\u0930\u094d\u091f',
+    batchesPeriod: '\u092c\u0948\u091a',
+    wastePeriod: '\u092c\u0930\u094d\u092c\u093e\u0926\u0940 \u090f\u0902\u091f\u094d\u0930\u0940',
+    perWorkDay: '\u0939\u0930 \u0915\u093e\u092e \u0915\u0947 \u0926\u093f\u0928 \u092c\u0948\u091a',
+    workDays: '{n} \u0915\u093e\u092e \u0915\u0947 \u0926\u093f\u0928',
+    byDay: '\u0926\u093f\u0928 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947 \u092c\u0948\u091a',
+    byMonth: '\u092e\u0939\u0940\u0928\u0947 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947 \u092c\u0948\u091a',
+    stockNow: '\u0915\u091a\u094d\u091a\u0947 \u092e\u093e\u0932 \u0915\u093e \u0938\u094d\u091f\u0949\u0915, {date} \u0915\u0947 \u0905\u0902\u0924 \u092e\u0947\u0902',
   },
 };
 
@@ -514,6 +534,130 @@ function buildReportModel(opts) {
     warnings: config.warnings || [],
     stock: Array.isArray(opts.stock) ? opts.stock : null,
   };
+}
+
+// ---- Month and year reports ----
+// period: 'month' (key 'YYYY-MM') or 'year' (key 'YYYY'). Counts up to `today` for the
+// running month or year. The Sheet builds this itself and sends only the totals, so a
+// year of entries never has to travel to the phone.
+
+const MONTHS_LONG = {
+  en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+  hi: ['\u091c\u0928\u0935\u0930\u0940', '\u092b\u093c\u0930\u0935\u0930\u0940', '\u092e\u093e\u0930\u094d\u091a', '\u0905\u092a\u094d\u0930\u0948\u0932', '\u092e\u0908', '\u091c\u0942\u0928', '\u091c\u0941\u0932\u093e\u0908', '\u0905\u0917\u0938\u094d\u0924', '\u0938\u093f\u0924\u0902\u092c\u0930', '\u0905\u0915\u094d\u091f\u0942\u092c\u0930', '\u0928\u0935\u0902\u092c\u0930', '\u0926\u093f\u0938\u0902\u092c\u0930'],
+};
+
+function isPeriodKey(period, key) {
+  return (period === 'month' && /^\d{4}-(0[1-9]|1[0-2])$/.test(String(key))) || (period === 'year' && /^\d{4}$/.test(String(key)));
+}
+
+// 'YYYY-MM' -> 'December 2026'; 'YYYY' -> '2026'
+function periodLabel(period, key, lang) {
+  if (period === 'year') return String(key);
+  const p = String(key).split('-').map(Number);
+  return MONTHS_LONG[lang === 'hi' ? 'hi' : 'en'][p[1] - 1] + ' ' + p[0];
+}
+
+// First and last day of a month or year, as 'YYYY-MM-DD'.
+function periodRange(period, key) {
+  if (period === 'year') return { from: key + '-01-01', to: key + '-12-31' };
+  const p = key.split('-').map(Number);
+  const last = new Date(Date.UTC(p[0], p[1], 0)).getUTCDate();
+  return { from: key + '-01', to: key + '-' + (last < 10 ? '0' : '') + last };
+}
+
+// Moves a month or year key by n.
+function shiftPeriod(period, key, n) {
+  if (period === 'year') return String(Number(key) + n);
+  const p = key.split('-').map(Number);
+  const m = p[0] * 12 + (p[1] - 1) + n;
+  const mm = (m % 12) + 1;
+  return Math.floor(m / 12) + '-' + (mm < 10 ? '0' : '') + mm;
+}
+
+// opts: { entries, config, period, key, today: 'YYYY-MM-DD', stock, source }
+function buildPeriodReport(opts) {
+  const config = opts.config || {};
+  const period = opts.period === 'year' ? 'year' : 'month';
+  const key = String(opts.key);
+  const range = periodRange(period, key);
+  const today = opts.today || range.to;
+  const to = range.to < today ? range.to : today; // a running month/year counts up to today
+  const live = (opts.entries || []).filter(
+    (e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date >= range.from && e.date <= to
+  );
+  const total = summarizePeriod(live, config);
+  // The month and year screens show waste by reason, not one line per entry.
+  total.waste = [];
+  // One point per day (month) or per month (year), for the trend chart.
+  const slots = [];
+  if (period === 'month') {
+    for (let d = range.from; d <= range.to; d = addDays(d, 1)) slots.push(d);
+  } else {
+    for (let m = 1; m <= 12; m++) slots.push(key + '-' + (m < 10 ? '0' : '') + m);
+  }
+  const slotLen = period === 'month' ? 10 : 7;
+  const series = { slots, batches: slots.map(() => 0), waste: slots.map(() => 0), upTo: slots.filter((s) => s <= to.slice(0, slotLen)).length };
+  const workDays = {};
+  live.forEach((e) => {
+    const i = slots.indexOf(e.date.slice(0, slotLen));
+    if (i < 0) return;
+    if (e.type === 'production') {
+      series.batches[i] = round3(series.batches[i] + (Number(e.batches) || 0));
+      if (Number(e.batches) > 0) workDays[e.date] = true;
+    } else if (e.type === 'waste') series.waste[i] += 1;
+  });
+  const nWork = Object.keys(workDays).length;
+  return {
+    appName: config.appName || 'Prism',
+    period,
+    key,
+    from: range.from,
+    to,
+    started: range.from <= today,
+    source: opts.source || 'phone',
+    total,
+    series,
+    workDays: nWork,
+    perWorkDay: nWork ? Math.round((total.batches / nWork) * 10) / 10 : 0, // one decimal is plenty
+    warnings: config.warnings || [],
+    stock: Array.isArray(opts.stock) ? opts.stock : null,
+  };
+}
+
+// Plain text for the Share button.
+function renderPeriodText(model, lang) {
+  const L = REPORT_TEXT[lang] || REPORT_TEXT.en;
+  const p = model.total;
+  const out = [];
+  out.push(model.appName + ' \u2013 ' + (model.period === 'year' ? L.yearTitle : L.monthTitle) + ' \u2013 ' + periodLabel(model.period, model.key, lang));
+  out.push(shortDate(model.from, lang) + ' \u2013 ' + shortDate(model.to, lang));
+  out.push('');
+  out.push(L.batchesPeriod + ': ' + fmtNum(p.batches) + ' \u00b7 ' + L.workDays.replace('{n}', model.workDays) + ' \u00b7 ' + L.perWorkDay + ': ' + fmtNum(model.perWorkDay));
+  out.push(L.wastePeriod + ': ' + p.wasteCount);
+  out.push('');
+  out.push(L.production + ':');
+  if (!p.production.length) out.push('  ' + L.nothing);
+  p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+  out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
+  p.materials
+    .filter((m) => m.total)
+    .forEach((m) => out.push('  ' + m.code + ': ' + fmtNum(m.used) + ' + ' + fmtNum(m.wasted) + ' = ' + fmtNum(m.total) + ' ' + m.unit));
+  out.push(L.waste + ':');
+  if (!p.reasons.length) out.push('  ' + L.nothing);
+  p.reasons.forEach((r) => out.push('  ' + reasonText(r.reason, lang) + ': ' + r.count));
+  if (p.workers.length) {
+    out.push(L.workers + ':');
+    p.workers.forEach((w) => out.push('  ' + w.worker + ': ' + batchesLabel(w.batches, lang) + ', ' + L.waste.toLowerCase() + ' ' + w.wasteEntries));
+  }
+  if (model.stock) {
+    const tracked = model.stock.filter((r) => r.tracked);
+    if (tracked.length) {
+      out.push('');
+      out.push(L.stockNow.replace('{date}', shortDate(model.to, lang)) + ':');
+      tracked.forEach((r) => out.push('  ' + r.code + ': ' + qtyUnit(r.left, r.unit) + (r.low ? ' ' + L.stockLow : '')));
+    }
+  }
+  return out.join('\n');
 }
 
 // ---- Raw material stock ----
@@ -968,7 +1112,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.4.0';
+const PRISM_VERSION = '0.4.1';
 
 const TAB = {
   materials: 'Materials',
@@ -2203,6 +2347,7 @@ function doPost(e) {
 function runAction_(a, req, who) {
   if (a === 'sync') return handleSync_(req, who);
   if (a === 'logout') return withLock_(() => logout_(who));
+  if (a === 'report' && (req.period === 'month' || req.period === 'year')) return periodReport_(req);
   if (a === 'report') {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day)) ? String(req.day) : todayText_();
     const all = readAllEntries_();
@@ -2230,6 +2375,19 @@ function runAction_(a, req, who) {
   if (a === 'makeInvite') return withLock_(() => makeInvite_(req));
   if (a === 'revokePhone') return withLock_(() => revokePhone_(req, who));
   return { ok: false, error: 'unknown-action' };
+}
+
+// Month or year report (admin only: 'report' is in ADMIN_ACTIONS, checked in doPost).
+// The totals are worked out here, so a year of entries never travels to the phone.
+function periodReport_(req) {
+  const period = req.period;
+  const today = todayText_();
+  const key = isPeriodKey(period, req.periodKey) ? String(req.periodKey) : period === 'year' ? today.slice(0, 4) : today.slice(0, 7);
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const report = buildPeriodReport({ entries: all, config, period, key, today, source: 'sheet' });
+  report.stock = report.started ? stockFor_(all, config, report.to) : null;
+  return { ok: true, period, periodKey: key, report, config, today };
 }
 
 function handleSync_(req, who) {

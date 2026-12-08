@@ -107,3 +107,58 @@ export function composition(parts) {
   });
   return wrap;
 }
+
+// Column chart for the month and year reports: one column per day or month.
+// Each column is a button: hover, focus or tap picks it and calls onPick(i), so the
+// screen can show its numbers. Columns after `upTo` are still to come.
+// opts: { color, label, upTo, titles, selected, onPick }
+export function columns(values, labels, opts) {
+  const o = opts || {};
+  const max = Math.max(1, ...values);
+  const upTo = o.upTo == null ? values.length : o.upTo;
+  const wrap = document.createElement('div');
+  wrap.className = 'cols';
+  wrap.setAttribute('role', 'group');
+  if (o.label) wrap.setAttribute('aria-label', o.label);
+  // Faint guide line at the top value, labelled in text ink.
+  const top = document.createElement('div');
+  top.className = 'cols-top';
+  const topLabel = document.createElement('small');
+  topLabel.textContent = fmtNum(max);
+  top.append(topLabel);
+  wrap.append(top);
+  const buttons = [];
+  const pick = (i) => {
+    buttons.forEach((b, j) => {
+      b.classList.toggle('is-picked', j === i);
+      b.setAttribute('aria-pressed', j === i ? 'true' : 'false');
+    });
+    wrap.classList.toggle('has-pick', i != null);
+    if (o.onPick) o.onPick(i);
+  };
+  values.forEach((v, i) => {
+    const col = document.createElement('button');
+    col.type = 'button';
+    col.className = 'col' + (i >= upTo ? ' is-future' : '');
+    col.disabled = i >= upTo;
+    col.setAttribute('aria-label', (o.titles ? o.titles[i] : labels[i]) + ': ' + fmtNum(v));
+    const bar = document.createElement('span');
+    bar.className = 'col-bar';
+    bar.style.height = (v > 0 ? Math.max(4, (v / max) * 100) : 0) + '%';
+    bar.style.setProperty('--c', o.color || 'var(--text-2)');
+    const plot = document.createElement('span');
+    plot.className = 'col-plot';
+    plot.append(bar);
+    const cap = document.createElement('small');
+    cap.textContent = labels[i] || '';
+    col.append(plot, cap);
+    col.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') pick(i); });
+    col.addEventListener('focus', () => pick(i));
+    col.addEventListener('click', () => pick(i));
+    buttons.push(col);
+    wrap.append(col);
+  });
+  wrap.pick = pick;
+  if (o.selected != null) pick(o.selected);
+  return wrap;
+}
