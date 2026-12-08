@@ -141,7 +141,8 @@ async function run(pullConfig) {
       const msg = String((err && err.message) || err);
       if (!store.getSession()) return setState('login');
       if (msg === 'bad-key') return setState('error', msg);
-      return setState('waiting', msg);
+      // An old Sheet script: send the entries the old way, with the key alone.
+      if (msg !== 'unknown-action') return setState('waiting', msg);
     }
   }
   const batch = pending.slice(0, BATCH_SIZE).map(store.stripLocal);
@@ -150,6 +151,8 @@ async function run(pullConfig) {
     const data = await post(url, key, withToken({
       action: 'sync',
       phone: s.phone,
+      // Only an old Sheet script reads this; the new one takes the name from the login.
+      worker: (store.getSession() && store.getSession().user.name) || '',
       appVersion: APP_VERSION,
       entries: batch,
     }));
