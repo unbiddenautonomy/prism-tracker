@@ -25,7 +25,7 @@ Use the Google account that should **own the data and send the email**.
    - **Review permissions**, then choose your account.
    - "Google hasn't verified this app": click **Advanced**, then **Go to … (unsafe)**, then **Allow**.
    - The permission screen says the script can edit your spreadsheets, send email as you and run on a timer. The code only ever opens this one Sheet.
-3. The **Execution log** at the bottom shows **"Prism sheet is ready"** and a **Secret key**.
+3. The **Execution log** at the bottom shows **"Prism sheet is ready"**, a **Secret key** and an **Admin invite code** (6 digits). Keep both for step 5.
 
 Back in the Sheet, you now have these tabs:
 
@@ -34,11 +34,11 @@ Back in the Sheet, you now have these tabs:
 | **Materials** | The 9 raw materials (code, name, Hindi name, unit, optional container like "Bag = 25 kg", optional **Color**, optional **Low stock alert**) | You, or the admin app |
 | **Recipes** | One row per product, with optional **Category** and **Color**, then one column per raw material: the amount used in **ONE batch** | You |
 | **Categories** | Optional color per product category (e.g. Industrial Solvents = #FF9F00) | You |
-| **Workers** | Names shown on the phones' "Who are you?" screen | You |
-| **Settings** | Report email, report hour, secret key, owner PIN | You |
+| **Users** | Everyone who may log in: name, Hindi name, role (worker or admin), Active. PIN and invite codes are stored scrambled | The admin app's **People** screen (you can switch people off or clear **Locked until** here) |
+| **Settings** | Report email, report hour, secret key (join code), old-phone date | You |
 | **Entries** | Every entry from every phone (one row each) | The phones (don't edit) |
 | **Material Use** | One row per raw material used or wasted, ready for pivot tables | The phones (don't edit) |
-| **Phones** | When each phone last sent data | The phones (don't edit) |
+| **Phones** | Each phone: who is logged in on it, when it last sent data, its app version. Type `Yes` in **Revoked** to log a phone out | The phones (you may set **Revoked**) |
 | **Stock** | What's left of each raw material, refreshed after every sync | The script (don't edit) |
 
 ## 4. Publish it so the phones can reach it
@@ -48,17 +48,20 @@ Back in the Sheet, you now have these tabs:
 3. Fill in:
    - Description: `Prism v1`
    - Execute as: **Me**
-   - Who has access: **Anyone**. The phones don't log into Google; the secret key protects the sheet instead.
+   - Who has access: **Anyone**. The phones don't log into Google. Instead every phone needs the secret key, and each person logs in with their own PIN.
 4. Click **Deploy** and copy the **Web app URL**. It ends in `/exec`.
 5. Check it: paste that URL into a browser. You should see `{"ok":true,"app":"Prism sheet",...}`.
 
-## 5. Tell the app where the Sheet is
+## 5. Log in the admin phone, then invite everyone else
 
-Do this once on each phone:
+On the admin phone, once:
 
-1. On the phone, open **⚙ Settings** and enter the PIN (1234 to start).
-2. Paste the **Sheet link** and the **Secret key**.
-3. Tap **Save and test**. You should see ✅ Connected.
+1. Open Prism. On **Connect this phone**, paste the **Sheet link** and the **Secret key** (the app calls it the join code), then **Connect**.
+2. Tap **I have an invite code**, type the **Admin invite code** from step 3, and choose a 6-digit PIN.
+
+Lost the code, or it's more than 48 hours old? **Prism** menu → **Make an admin invite code**.
+
+Everyone else gets an invite link from the admin's **People** screen, sent on WhatsApp. The link fills in the Sheet link and the key, so workers never type them. See [WEBSITE-AND-PHONES.md](../WEBSITE-AND-PHONES.md).
 
 The link and key are deliberately **not** built into the website: every file on a website can be downloaded by anyone who has the address. `app/config.json` has a `"sheet"` entry for testing on your own computer only — `tools/make_website.py` always empties it in the published copy.
 
@@ -91,7 +94,7 @@ The email also has a **Raw material stock** section, once stock has been added i
 
 This Sheet is the only long-term copy of your entries: the phones keep about two months and cannot send them again. So the script emails you a copy every week.
 
-- **Every Sunday, early morning**, an email arrives at your **Report email** address with the **Entries, Materials, Recipes, Workers and Categories** tabs attached as CSV files. The subject says the date and how many entries are in it.
+- **Every Sunday, early morning**, an email arrives at your **Report email** address with the **Entries, Materials, Recipes, Users and Categories** tabs attached as CSV files. The subject says the date and how many entries are in it.
 - **To get one right now:** **Prism → Email a backup now**.
 - **To check it's working:** the **Settings** tab has a **Last backup** row, filled in automatically.
 - **To restore:** open a blank Google Sheet and use **File → Import → Upload** with the CSV file, or just open the file and paste the text in.
@@ -99,7 +102,7 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
 
 **Why email and not Google Drive?** Copying a file in Drive makes Google ask for permission to *"see, edit, create and delete all of your Google Drive files"* — far more than a backup is worth, and more than you should hand to any script. Sending email is already allowed for the daily report, so backups cost no new permission at all.
 
-**Not included on purpose:** the **Settings** tab, because it holds your secret key, and the **Material Use** and **Stock** tabs, because the script works those out from the entries.
+**Not included on purpose:** the **Settings** tab, because it holds your secret key; the **Phones** tab and the PIN and invite columns of **Users**, because they are logins; and the **Material Use** and **Stock** tabs, because the script works those out from the entries.
 
 ---
 
@@ -110,7 +113,9 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
 - **Add a raw material:**
   1. Add a row in **Materials**.
   2. Add a column with **exactly the same code** at the right of **Recipes**.
-- **Add a worker:** add a row in **Workers**.
+- **Add a worker:** in the app, **People** → **Add a person**, then **Make invite code** and send it.
+- **Someone forgot their PIN:** **People** → that person → **Make a new code**, and send it.
+- **Someone leaves:** **People** → that person → **Can log in: No**. They are logged out on every phone at once; their entries stay.
 - **Colors:** type a hex color like `#00F5A0` in the **Color** column of Materials or Recipes. Products use these in order:
   1. Their own Color
   2. Their Category's color from the **Categories** tab
@@ -121,7 +126,7 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
   - Two places do **not** follow it: the readable **Raw material used** column, and the **Material Use** tab. They still show what was first recorded. If you build pivot tables on **Material Use**, cancel the entry (Status `DELETED`) and re-enter it instead of correcting the number.
   - The totals come from the hidden **Raw material (data)** column, so leave that one alone.
   - Entries made before this was added keep their old amounts; cancel and re-enter those too.
-- **Don't rename, move or delete columns** in Entries, Material Use or Phones. If that happens, phones stop sending and show "Sheet problem" until it's fixed. Their entries wait safely on the phone in the meantime. Build your own summaries in new tabs instead.
+- **Don't rename, move or delete columns** in Entries, Material Use, Phones or Users. If that happens, phones stop sending and show "Sheet problem" until it's fixed. Their entries wait safely on the phone in the meantime. Build your own summaries in new tabs instead.
 
 If something in the Recipes tab is wrong (text instead of a number, a column code that isn't in Materials), it's listed:
 - at the top of the daily email
@@ -149,3 +154,15 @@ The link stays the same, so nothing changes on the phones.
   - 30 phones sending at the same moment
   - about 10 million cells per Sheet, which is years of entries
 - The email is sent some time **within** the report hour, not at an exact minute.
+
+---
+
+## Updating a Sheet from before 0.4.0 (logins)
+
+1. Paste the new `Code.gs`, then **Deploy → Manage deployments → Edit → Version: New version → Deploy**.
+2. Run **Set up / repair this sheet**. It builds a **Users** tab from **Workers** (left as it is for now), adds one **Admin**, adds the new columns to **Entries** and **Phones**, sets **Old phones allowed until** to 14 days from today, and shows an **Admin invite code**.
+3. Log in the admin phone with that code (step 5 above). In **People**, fix the names (for example, rename "Son").
+4. The workers' phones need nothing: when the app updates, each logs itself in as the worker it was already set to. Until the date, phones not yet updated can still send batches and waste.
+5. Once every phone shows **0.4.0** in the **Phones** tab, clear **Old phones allowed until**.
+6. **Owner PIN** in Settings is no longer used. Delete that row whenever you like.
+

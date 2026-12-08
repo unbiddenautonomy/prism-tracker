@@ -8,6 +8,7 @@ const KEYS = {
   settings: 'prism.settings.v1',
   sheetConfig: 'prism.sheetConfig.v1',
   stock: 'prism.stock.v1',
+  session: 'prism.session.v1', // { token, user: { id, name, name_hi, role, pinLength }, pinCheck, at }
 };
 const KEEP_SENT_DAYS = 62; // entries already in the sheet are kept on the phone this long
 
@@ -16,6 +17,7 @@ let builtInSheet = { url: '', key: '' };
 let entries = [];
 let settings = {};
 let sheetCfg = null; // { config, at }
+let session = null;
 const listeners = new Set();
 
 function read(key, fallback) {
@@ -62,8 +64,17 @@ export async function init() {
   if (!Array.isArray(entries)) entries = [];
   settings = read(KEYS.settings, {}) || {};
   sheetCfg = read(KEYS.sheetConfig, null);
-  if (!settings.phone) {
-    settings.phone = 'Phone ' + (100 + Math.floor(Math.random() * 900));
+  session = read(KEYS.session, null);
+  if (!session || !session.token || !session.user) session = null;
+  // A phone that was in use before logins existed: it keeps working as the worker it
+  // already was, and logs itself in at its next sync (sync.js). Nobody types anything.
+  if (!session && settings.worker && sheetConnection().url && sheetConnection().key) {
+    session = { token: '', user: { id: '', name: String(settings.worker), name_hi: '', role: 'worker', pinLength: 4 }, pinCheck: '', legacy: true };
+  }
+  if (!settings.phone || !settings.phoneId) {
+    if (!settings.phone) settings.phone = 'Phone ' + (100 + Math.floor(Math.random() * 900));
+    // Fixed for the life of this copy of the app, so the sheet knows it is the same phone.
+    if (!settings.phoneId) settings.phoneId = 'ph-' + newId();
     write(KEYS.settings, settings);
   }
   prune();
@@ -76,6 +87,13 @@ export async function init() {
 // which merging would quietly undo.
 function watchOtherCopies() {
   window.addEventListener('storage', (ev) => {
+    if (ev.key === KEYS.session) {
+      // Logged in or out in another tab: the same here.
+      session = read(KEYS.session, null);
+      if (!session || !session.token || !session.user) session = null;
+      sessionListeners.forEach((fn) => fn());
+      return;
+    }
     if (ev.key && ev.key !== KEYS.entries) return;
     const stored = read(KEYS.entries, []);
     entries = Array.isArray(stored) ? stored : [];
@@ -123,6 +141,69 @@ export function getStockCache() {
 
 export function setStockCache(stock, date) {
   write(KEYS.stock, { stock, date, at: new Date().toISOString() });
+}
+
+// ---- Who is logged in on this phone ----
+
+const sessionListeners = new Set();
+
+export function onSessionChange(fn) {
+  sessionListeners.add(fn);
+}
+
+export function getSession() {
+  return session;
+}
+
+export function currentUser() {
+  return session ? session.user : null;
+}
+
+export function isAdmin() {
+  return !!session && session.user.role === 'admin';
+}
+
+export function phoneId() {
+  return settings.phoneId;
+}
+
+export function setSession(token, user, pinCheck) {
+  session = { token, user, pinCheck: pinCheck || '', at: new Date().toISOString() };
+  write(KEYS.session, session);
+  if (settings.worker) {
+    delete settings.worker; // the name from before logins: the login has it now
+    write(KEYS.settings, settings);
+  }
+  sessionListeners.forEach((fn) => fn());
+}
+
+// The sheet says who this is on every sync, so a new name or role shows up here.
+export function updateSessionUser(user) {
+  if (!session || session.legacy || !user || !user.id) return;
+  const before = JSON.stringify(session.user);
+  if (before === JSON.stringify(user)) return;
+  const roleChanged = session.user.role !== user.role;
+  session = Object.assign({}, session, { user });
+  if (roleChanged) session.pinCheck = '';
+  write(KEYS.session, session);
+  sessionListeners.forEach((fn) => fn());
+}
+
+// Logged out, revoked or switched off. Entries stay on the phone; the admin's
+// stock numbers do not, so the next person to log in doesn't see them.
+export function clearSession() {
+  session = null;
+  if (settings.worker) {
+    delete settings.worker;
+    write(KEYS.settings, settings);
+  }
+  try {
+    localStorage.removeItem(KEYS.session);
+    localStorage.removeItem(KEYS.stock);
+  } catch (e) {
+    /* ignore */
+  }
+  sessionListeners.forEach((fn) => fn());
 }
 
 // ---- Settings ----
@@ -222,7 +303,8 @@ export function addEntry(fields) {
       updatedAt: now.toISOString(),
       time: localHm(now),
       phone: settings.phone,
-      worker: settings.worker || '',
+      worker: session ? session.user.name : '',
+      userId: session ? session.user.id : '',
       status: 'ok',
       sentUpdatedAt: null,
     },
@@ -244,6 +326,7 @@ export function updateEntry(id, patch) {
   const before = Object.assign({}, e);
   const prev = entries;
   Object.assign(e, patch, { updatedAt: laterThan(e.updatedAt) });
+  delete e.rejected; // changed again: the sheet gets another look at it
   if (!persist()) {
     entries = prev;
     Object.keys(e).forEach((k) => delete e[k]);
@@ -264,6 +347,25 @@ export function pendingEntries() {
   return entries.filter((e) => e.sentUpdatedAt !== e.updatedAt);
 }
 
+// The sheet refused these ([{ id, error }]). They stop being sent, and Today's
+// entries says why, until someone changes them again.
+export function markRejected(list, sentList) {
+  let any = false;
+  list.forEach((x) => {
+    const e = getEntry(x.id);
+    const sent = (sentList || []).filter((s) => s.id === x.id)[0];
+    if (e && (!sent || e.updatedAt === sent.updatedAt)) {
+      e.rejected = String(x.error || 'refused');
+      e.sentUpdatedAt = e.updatedAt;
+      any = true;
+    }
+  });
+  if (any) {
+    persist();
+    emit();
+  }
+}
+
 export function markSent(list) {
   let any = false;
   list.forEach((x) => {
@@ -279,11 +381,21 @@ export function markSent(list) {
   }
 }
 
+// Whether an entry on this phone is the logged-in person's own. Entries from before
+// logins carry only a name.
+export function isMine(e) {
+  if (!session) return false;
+  return e.userId ? e.userId === session.user.id : e.worker === session.user.name;
+}
+
 // Entries made on this phone today (or made today for yesterday), newest first.
+// A worker sees their own; an admin sees everything on the phone.
 export function todayEntries() {
   const today = localYmd();
+  const admin = isAdmin();
   return entries
     .filter((e) => e.status !== 'deleted' && (e.date === today || localYmd(new Date(e.createdAt)) === today))
+    .filter((e) => admin || isMine(e))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 }
 
@@ -296,18 +408,17 @@ function prune() {
   if (entries.length !== before) persist(true);
 }
 
-// Removes entries and the worker name; keeps phone name, language and sheet link.
+// Removes entries; keeps the login, phone name, language and sheet link.
 export function clearEntries() {
   entries = [];
   persist(true);
   clearSheetConfig();
-  delete settings.worker;
-  write(KEYS.settings, settings);
   emit();
 }
 
 export function stripLocal(e) {
   const copy = Object.assign({}, e);
   delete copy.sentUpdatedAt;
+  delete copy.rejected;
   return copy;
 }

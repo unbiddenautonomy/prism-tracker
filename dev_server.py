@@ -5,16 +5,22 @@
     python3 dev_server.py --lan      also open it from phones on the same Wi-Fi
 
 It also runs a pretend Google Sheet at /mock-sheet so syncing can be tested
-before the real Google Sheet is set up (in the app: Settings -> "Use the test
-sheet on this computer"). See what it received at /mock-sheet/view.
+before the real Google Sheet is set up (in the app: "Use the test sheet on this
+computer" on the first screen). See what it received at /mock-sheet/view.
+
+The pretend sheet has three people ready to log in: the two workers from
+app/config.json (PINs 1111 and 2222) and Admin (PIN 123456).
 """
 import argparse
 import datetime
 import html
 import json
 import os
+import random
 import socket
 import threading
+import time
+import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -26,7 +32,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.3.1")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.4.0")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -75,7 +81,7 @@ def save_raw_config(cfg):
 def sheet_config(db=None):
     """What the real sheet would return from its Materials/Recipes/Workers tabs."""
     cfg = raw_config()
-    keep = ("appName", "ownerPin", "categoryColors", "materials", "products", "workers", "warnings")
+    keep = ("appName", "categoryColors", "materials", "products", "workers", "warnings")
     out = {k: cfg[k] for k in keep if k in cfg}
     low = (db or load_db()).get("lowStock", {})
     for m in out.get("materials", []):
@@ -135,29 +141,235 @@ def compute_stock(entries, cfg, date):
     return [rows[c] for c in order]
 
 
+# ---- people and logins (the same rules as google-sheet/server.js, kept simple) ----
+# Starting people on the pretend sheet, with PINs already chosen so the app can be
+# tried at once. "Make invite" on the People screen works too.
+DEMO_PEOPLE = [
+    {"id": "u3", "name": "Admin", "name_hi": "", "role": "admin", "pin": "123456"},
+]
+
+
+def demo_people():
+    names = (raw_config().get("workers") or ["Worker 1", "Worker 2"])[:2]
+    workers = [{"id": "u%d" % (i + 1), "name": n, "name_hi": "", "role": "worker", "pin": ("1111", "2222")[i]} for i, n in enumerate(names)]
+    return workers + DEMO_PEOPLE
+PIN_LENGTH = {"worker": 4, "admin": 6}
+ADMIN_ACTIONS = {"report", "stock", "setLowStock", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone"}
+
+
+def people(db):
+    if "users" not in db:
+        db["users"] = [dict(p, active=True, tries=0, lockedUntil=0, invite="", inviteExpires=0) for p in demo_people()]
+    return db["users"]
+
+
+def me(u):
+    return {"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "role": u["role"], "pinLength": PIN_LENGTH[u["role"]]}
+
+
+def session(db, token):
+    if not token:
+        return None
+    p = db.setdefault("logins", {}).get(token)
+    if not p or p.get("revoked"):
+        return None
+    u = next((x for x in people(db) if x["id"] == p["userId"] and x.get("active")), None)
+    return (u, p) if u else None
+
+
+def start_session(db, u, req):
+    phone_id = str(req.get("phoneId") or "")
+    if len(phone_id) < 8:
+        return {"ok": False, "error": "no-phone-id"}
+    logins = db.setdefault("logins", {})
+    for t in [t for t, p in logins.items() if p.get("phoneId") == phone_id]:
+        del logins[t]
+    token = uuid.uuid4().hex + uuid.uuid4().hex
+    logins[token] = {"phoneId": phone_id, "userId": u["id"], "phone": req.get("phone", ""), "lastSync": now_text(), "appVersion": req.get("appVersion", "")}
+    return {"ok": True, "token": token, "me": me(u), "config": sheet_config(db), "version": FAKE_VERSION}
+
+
+def list_people(db):
+    now = time.time()
+    return {
+        "ok": True,
+        "people": [
+            {"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "role": u["role"], "active": u.get("active", True),
+             "hasPin": bool(u.get("pin")), "invitePending": bool(u.get("invite")) and u.get("inviteExpires", 0) > now,
+             "inviteExpires": "", "locked": u.get("lockedUntil", 0) > now}
+            for u in people(db)
+        ],
+        "phones": [
+            {"phoneId": p["phoneId"], "phone": p.get("phone", ""), "userId": p["userId"], "lastSync": p.get("lastSync", ""),
+             "appVersion": p.get("appVersion", ""), "loggedIn": not p.get("revoked"), "revoked": bool(p.get("revoked"))}
+            for p in db.setdefault("logins", {}).values()
+        ],
+        "oldPhones": [],
+        "oldPhonesUntil": "",
+    }
+
+
+def handle_people(db, action, req, who):
+    """Actions before login, and the People screen. Returns None for other actions."""
+    users = people(db)
+    now = time.time()
+    if action == "hello":
+        return {"ok": True, "appName": raw_config().get("appName", "Prism"), "version": FAKE_VERSION,
+                "people": [{"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "pinLength": PIN_LENGTH[u["role"]]}
+                           for u in users if u.get("active") and u.get("pin")]}
+    if action == "login":
+        u = next((x for x in users if x["id"] == req.get("user") and x.get("active")), None)
+        if not u:
+            return {"ok": False, "error": "unknown-user"}
+        if not u.get("pin"):
+            return {"ok": False, "error": "no-pin"}
+        if u.get("lockedUntil", 0) > now:
+            return {"ok": False, "error": "locked"}
+        if str(req.get("pin")) != u["pin"]:
+            u["tries"] = u.get("tries", 0) + 1
+            if u["tries"] >= 5:
+                u["tries"], u["lockedUntil"] = 0, now + 15 * 60
+                return {"ok": False, "error": "locked", "triesLeft": 0}
+            return {"ok": False, "error": "wrong-pin", "triesLeft": 5 - u["tries"]}
+        u["tries"] = 0
+        return start_session(db, u, req)
+    if action in ("checkInvite", "join"):
+        u = next((x for x in users if x.get("active") and x.get("invite") and x["invite"] == str(req.get("code") or "") and x.get("inviteExpires", 0) > now), None)
+        if not u:
+            return {"ok": False, "error": "bad-invite"}
+        if action == "checkInvite":
+            return {"ok": True, "person": me(u)}
+        pin = str(req.get("pin") or "")
+        if not (pin.isdigit() and len(pin) == PIN_LENGTH[u["role"]]):
+            return {"ok": False, "error": "bad-pin", "pinLength": PIN_LENGTH[u["role"]]}
+        u.update(pin=pin, invite="", inviteExpires=0, tries=0, lockedUntil=0)
+        return start_session(db, u, req)
+    if action == "upgrade":  # a phone from before logins: logs in as the worker it already was
+        u = next((x for x in users if x.get("active") and x["role"] == "worker" and x["name"].lower() == str(req.get("worker") or "").strip().lower()), None)
+        return start_session(db, u, req) if u else {"ok": False, "error": "login-needed"}
+    if action == "logout":
+        db["logins"].pop(req.get("token"), None)
+        return {"ok": True}
+    if action == "listPeople":
+        return list_people(db)
+    if action == "savePerson":
+        pid = req.get("id")
+        u = next((x for x in users if x["id"] == pid), None) if pid else None
+        if pid and not u:
+            return {"ok": False, "error": "unknown-user"}
+        name = str(req.get("name", u["name"] if u else "")).strip()
+        if not name:
+            return {"ok": False, "error": "no-name"}
+        if any(x is not u and x["name"].lower() == name.lower() for x in users):
+            return {"ok": False, "error": "name-taken"}
+        new = u or {"id": "u%d" % (len(users) + 1), "role": "worker", "pin": "", "active": True, "name_hi": ""}
+        old_role = new["role"]
+        new["name"] = name
+        if "name_hi" in req:
+            new["name_hi"] = str(req.get("name_hi") or "")
+        if "role" in req:
+            new["role"] = "admin" if req["role"] == "admin" else "worker"
+        if "active" in req:
+            new["active"] = req["active"] is not False
+        if not any(x.get("active") and x["role"] == "admin" for x in (users if u else users + [new])):
+            new["role"], new["active"] = old_role, True
+            return {"ok": False, "error": "last-admin"}
+        if u is None:
+            users.append(new)
+        if u and old_role != new["role"]:
+            new["pin"] = ""
+        if not new["active"] or (u and old_role != new["role"]):
+            for t in [t for t, p in db["logins"].items() if p["userId"] == new["id"] and p["phoneId"] != who[1]["phoneId"]]:
+                del db["logins"][t]
+        return dict(list_people(db), saved=new["id"])
+    if action == "makeInvite":
+        u = next((x for x in users if x["id"] == req.get("id")), None)
+        if not u:
+            return {"ok": False, "error": "unknown-user"}
+        if not u.get("active"):
+            return {"ok": False, "error": "not-active"}
+        code = "%06d" % random.randint(0, 999999)
+        u.update(invite=code, inviteExpires=now + 48 * 3600)
+        expires = datetime.datetime.utcfromtimestamp(u["inviteExpires"]).isoformat() + "Z"
+        return dict(list_people(db), code=code, person=me(u), expires=expires)
+    if action == "revokePhone":
+        if req.get("phoneId") == who[1]["phoneId"]:
+            return {"ok": False, "error": "own-phone"}
+        hit = [p for p in db["logins"].values() if p["phoneId"] == req.get("phoneId")]
+        if not hit:
+            return {"ok": False, "error": "unknown-phone"}
+        for p in hit:
+            p["revoked"] = True
+        return list_people(db)
+    return None
+
+
+def refuse_entry(e, old, who):
+    u = who[0]
+    if u["role"] == "admin":
+        return ""
+    if e.get("type") == "stock" or (old and old.get("type") == "stock"):
+        return "admin-only"
+    if not old:
+        return ""
+    if (old.get("userId") or "") != u["id"] and not (not old.get("userId") and old.get("worker") == u["name"]):
+        return "not-yours"
+    today = datetime.date.today().isoformat()
+    if old.get("date") != today and str(old.get("createdAt", ""))[:10] != today:
+        return "too-old"
+    return ""
+
+
 def handle_mock(req):
     if req.get("key") != TEST_KEY:
         return {"ok": False, "error": "bad-key"}
     action = req.get("action")
     if action == "ping":
-        return {"ok": True, "sheetName": "Test sheet on this computer", "products": len(sheet_config().get("products", []))}
+        return {"ok": True, "sheetName": "Test sheet on this computer", "products": len(sheet_config().get("products", [])), "version": FAKE_VERSION}
+    with LOCK:
+        db = load_db()
+        who = session(db, req.get("token"))
+        if action not in ("hello", "login", "checkInvite", "join", "upgrade"):
+            if not who:
+                return {"ok": False, "error": "login-needed"}
+            if action in ADMIN_ACTIONS and who[0]["role"] != "admin":
+                return {"ok": False, "error": "admin-only", "me": me(who[0])}
+        out = handle_people(db, action, req, who)
+        if out is not None:
+            save_db(db)
+            if who and out.get("ok"):
+                out["me"] = me(who[0])
+            return out
     if action == "sync":
-        saved = []
+        saved, rejected = [], []
         with LOCK:
             db = load_db()
+            u, login = who
             for e in req.get("entries") or []:
                 eid = e.get("id")
                 if not eid:
                     continue
                 old = db["entries"].get(eid)
-                if old is None or str(e.get("updatedAt", "")) >= str(old.get("updatedAt", "")):
-                    db["entries"][eid] = e
+                if old is not None and str(e.get("updatedAt", "")) <= str(old.get("updatedAt", "")):
+                    saved.append(eid)
+                    continue
+                why = refuse_entry(e, old, who)
+                if why:
+                    rejected.append({"id": eid, "error": why})
+                    continue
+                if u["role"] == "worker":
+                    e.update(worker=u["name"], userId=u["id"])
+                else:
+                    owner = next((x for x in people(db) if x["id"] == (e.get("userId") or (old or {}).get("userId"))), None)
+                    e.update(userId=owner["id"] if owner else u["id"], worker=owner["name"] if owner else (e.get("worker") or u["name"]))
+                e.update(sentBy=u["name"], phoneId=login["phoneId"])
+                db["entries"][eid] = e
                 saved.append(eid)
-            phone = req.get("phone")
-            if phone:
-                db["phones"][phone] = {"phone": phone, "lastSync": now_text(), "worker": req.get("worker", ""), "appVersion": req.get("appVersion", "")}
+            login.update(lastSync=now_text(), phone=req.get("phone") or login.get("phone", ""), appVersion=req.get("appVersion") or login.get("appVersion", ""))
+            db["phones"][login["phoneId"]] = {"phone": login.get("phone", ""), "lastSync": login["lastSync"], "worker": u["name"], "appVersion": login.get("appVersion", "")}
             save_db(db)
-        return {"ok": True, "saved": saved, "config": sheet_config(db), "version": FAKE_VERSION, "serverTime": datetime.datetime.utcnow().isoformat() + "Z"}
+        return {"ok": True, "saved": saved, "rejected": rejected, "config": sheet_config(db), "version": FAKE_VERSION,
+                "serverTime": datetime.datetime.utcnow().isoformat() + "Z", "me": me(u)}
     if action == "report":
         day = str(req.get("day") or datetime.date.today().isoformat())
         month = day[:7]
@@ -345,7 +557,7 @@ class Handler(SimpleHTTPRequestHandler):
                 STATE["offline"] = not STATE["offline"]
             elif "do=clear" in form:
                 with LOCK:
-                    save_db({"entries": {}, "phones": {}, "lowStock": {}})
+                    save_db({"entries": {}, "phones": {}, "lowStock": {}})  # people and logins start over too
             self.send_response(303)
             self.send_header("Location", "/mock-sheet/view")
             self.end_headers()

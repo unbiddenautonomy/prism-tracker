@@ -6,7 +6,9 @@ import * as store from './store.js';
 import * as nav from './nav.js';
 import * as sync from './sync.js';
 import { homeScreen } from './screens/home.js';
-import { whoScreen } from './screens/who.js';
+import { whoScreen, connectScreen, joinScreen, useInviteCode } from './screens/who.js';
+import { peopleScreen } from './screens/people.js';
+import * as lock from './lock.js';
 import { productionPickScreen, productionQtyScreen } from './screens/production.js';
 import { wasteScreen } from './screens/waste.js';
 import { savedScreen } from './screens/saved.js';
@@ -18,7 +20,10 @@ import { recipesScreen } from './screens/recipes.js';
 
 const ROUTES = {
   home: () => homeScreen(),
-  who: () => whoScreen(),
+  connect: () => connectScreen(),
+  who: (a) => whoScreen(a),
+  join: (a) => joinScreen(a),
+  people: (a) => peopleScreen(a),
   production: (a) => (a[0] === 'qty' ? productionQtyScreen() : productionPickScreen()),
   waste: (a) => wasteScreen(a[0]),
   saved: (a) => savedScreen(a),
@@ -28,6 +33,10 @@ const ROUTES = {
   stock: (a) => stockScreen(a),
   recipes: (a) => recipesScreen(a),
 };
+
+// Screens that need no login, and screens only an admin may open.
+const BEFORE_LOGIN = ['connect', 'who', 'join'];
+const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people'];
 
 const app = document.getElementById('app');
 
@@ -89,15 +98,30 @@ function frame(view) {
 function render() {
   document.querySelectorAll('.overlay').forEach((o) => o.remove());
   const route = nav.currentRoute();
-  // The owner can open Reports, Stock and Settings without picking a worker.
-  if (!store.getSettings().worker && ['who', 'settings', 'report', 'stock', 'recipes'].indexOf(route.name) < 0) {
-    nav.replace('who');
+  const loggedIn = !!store.getSession();
+  if (!loggedIn && BEFORE_LOGIN.indexOf(route.name) < 0) {
+    // A new phone first needs the sheet link and the join code.
+    nav.replace(store.sheetConnection().url ? 'who' : 'connect');
+    return;
+  }
+  if (loggedIn && BEFORE_LOGIN.indexOf(route.name) >= 0) {
+    nav.replace('home');
+    return;
+  }
+  if (ADMIN_ONLY.indexOf(route.name) >= 0 && !store.isAdmin()) {
+    nav.replace('home');
     return;
   }
   const fn = ROUTES[route.name] || ROUTES.home;
   let view;
   try {
-    view = fn(route.args);
+    // Admin screens ask for the admin's own PIN again after a while without use.
+    if (ADMIN_ONLY.indexOf(route.name) >= 0 && !lock.isUnlocked()) {
+      view = lock.recheckScreen(location.hash.replace(/^#\/?/, ''), (path) => nav.replace(path));
+    } else {
+      if (ADMIN_ONLY.indexOf(route.name) >= 0) lock.keepUnlocked();
+      view = fn(route.args);
+    }
   } catch (err) {
     console.error(err);
     view = { flow: 'Error', tone: 'slate', heading: t('errorGeneric'), body: [h('pre', { class: 'hint' }, String(err && err.stack || err))] };
@@ -113,6 +137,7 @@ function render() {
 // Workers should never be shown a code like "bad-key": say what is wrong instead.
 function errorText(code) {
   if (code === 'bad-key') return t('stErrKey');
+  if (code === 'admin-only') return t('stErrAdmin');
   if (code === 'not-a-prism-sheet') return t('stErrLink');
   if (code.indexOf('sheet-columns') === 0) return t('stErrColumns');
   return t('stErrReach');
@@ -122,6 +147,8 @@ function statusInfo(st) {
   switch (st.state) {
     case 'local':
       return { cls: 'local', text: t('stLocal') };
+    case 'login':
+      return { cls: 'waiting', text: st.pending ? t('stLogin', { n: st.pending }) : t('stLoginNone') };
     case 'sending':
       return { cls: 'sending', text: t('stSending') };
     case 'error':
@@ -146,6 +173,11 @@ function updateBadges() {
     const e = store.getEntry(el.dataset.entryBadge);
     if (!e) return;
     const sent = e.sentUpdatedAt === e.updatedAt;
+    if (e.rejected) {
+      el.className = 'entry-badge is-refused';
+      el.textContent = t('entryRefused_' + e.rejected) === 'entryRefused_' + e.rejected ? t('entryRefused') : t('entryRefused_' + e.rejected);
+      return;
+    }
     el.className = 'entry-badge ' + (!connected ? 'is-local' : sent ? 'is-sent' : 'is-waiting');
     el.textContent = !connected ? t('entryLocal') : sent ? t('entrySent') : t('entryWaiting');
   });
@@ -177,11 +209,20 @@ async function boot() {
     });
   }
   nav.setRenderer(render);
+  const start = takeInviteLink();
   // A link ending in #/report (the PrismAdmin shortcut) opens straight on the Reports dashboard.
-  nav.initNav(nav.currentRoute().name === 'report' ? 'report' : 'home');
+  nav.initNav(start || (nav.currentRoute().name === 'report' ? 'report' : 'home'));
   render();
   sync.onStatus(updateBadges);
   store.onChange(updateBadges);
+  // Logged in or out here, in another tab, or by the sheet (revoked): show the right screens.
+  store.onSessionChange(() => {
+    const r = nav.currentRoute().name;
+    const loggedIn = !!store.getSession();
+    if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset('who');
+    else if (loggedIn && r === 'home') render();
+    else if (ADMIN_ONLY.indexOf(r) >= 0 && !store.isAdmin()) nav.reset('home');
+  });
   sync.onConfigChange(() => {
     // New recipes/workers arrived from the sheet: redraw pick lists, but never a half-filled form.
     const r = nav.currentRoute().name;
@@ -189,6 +230,21 @@ async function boot() {
   });
   sync.startAutoSync();
   registerOffline();
+}
+
+// An invite link from the admin: ?s=<sheet link>&k=<join code>&i=<invite code>.
+// It fills in the connection and opens the invite, then leaves the address bar
+// clean so the codes are not kept in the browser's history.
+function takeInviteLink() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('i')) return '';
+  const url = q.get('s') || '';
+  const key = q.get('k') || '';
+  if (url && key && !store.getSession()) store.updateSettings({ sheetUrl: url, sheetKey: key });
+  history.replaceState(null, '', location.pathname);
+  if (store.getSession()) return '';
+  useInviteCode(q.get('i'));
+  return 'join';
 }
 
 // Offline support + install to home screen (needs https, or localhost while testing).

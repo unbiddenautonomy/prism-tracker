@@ -165,7 +165,6 @@ export function normalizeConfig(raw) {
   const workers = (Array.isArray(c.workers) ? c.workers : []).map(str).filter(Boolean);
   return {
     appName: str(c.appName) || 'Prism',
-    ownerPin: str(c.ownerPin) || '1234',
     categoryColors,
     materials,
     products,

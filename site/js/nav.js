@@ -47,3 +47,9 @@ export function initNav(start) {
   history.replaceState({ depth: 0 }, '', '#/' + (start || 'home'));
   window.addEventListener('popstate', () => renderFn());
 }
+
+// Start again from one screen, as if the app had just opened there (after logging out).
+export function reset(path) {
+  history.replaceState({ depth: 0 }, '', '#/' + path);
+  renderFn();
+}

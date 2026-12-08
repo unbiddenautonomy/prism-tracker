@@ -1,6 +1,6 @@
 // Offline support. Answers from the saved copy first, so the app opens at once even
 // on a weak signal, and fetches a fresh copy quietly for the next open.
-const VERSION = 'prism-20261208-153300'; // tools/make_website.py stamps a new value for each upload
+const VERSION = 'prism-20261208-154248'; // tools/make_website.py stamps a new value for each upload
 // Pages use their clean addresses ('./' and './admin'); Cloudflare redirects the .html names,
 // and a saved redirect can't be used to open a page offline.
 const SEND_TAG = 'prism-send';
@@ -43,6 +43,7 @@ const CORE = [
   './js/screens/settings.js',
   './js/screens/stock.js',
   './js/screens/recipes.js',
+  './js/screens/people.js',
   './icons/app-192.png',
   './icons/admin-192.png',
   './icons/favicon-64.png',
@@ -102,28 +103,32 @@ self.addEventListener('sync', (event) => {
 async function sendWaiting() {
   if (!self.PrismOutbox) return;
   const box = await self.PrismOutbox.read();
-  if (!box || !box.url || !box.entries || !box.entries.length) return;
+  if (!box || !box.url || !box.token || !box.entries || !box.entries.length) return;
   const res = await fetch(box.url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({
       action: 'sync',
       key: box.key,
+      token: box.token,
       phone: box.phone,
-      worker: box.worker,
       appVersion: box.appVersion,
       entries: box.entries,
     }),
     redirect: 'follow',
   });
   const data = JSON.parse(await res.text());
+  // Logged out or revoked: nothing more to do here. The entries stay in the app,
+  // which shows the login screen and sends them after the next login.
+  if (!data.ok && data.error === 'login-needed') return self.PrismOutbox.clear();
   // Throwing asks the phone to try again later, which is what a weak signal needs.
   if (!data.ok) throw new Error(data.error || 'sheet-error');
   const saved = data.saved || [];
+  // Refused ones are left to the app, which shows why when it next sends them.
+  const refused = (data.rejected || []).map((r) => r.id);
   const done = box.entries.filter((e) => saved.indexOf(e.id) >= 0);
-  if (!done.length) return;
-  await self.PrismOutbox.addSent(done.map((e) => ({ id: e.id, updatedAt: e.updatedAt })));
-  const left = box.entries.filter((e) => saved.indexOf(e.id) < 0);
+  if (done.length) await self.PrismOutbox.addSent(done.map((e) => ({ id: e.id, updatedAt: e.updatedAt })));
+  const left = box.entries.filter((e) => saved.indexOf(e.id) < 0 && refused.indexOf(e.id) < 0);
   if (left.length) await self.PrismOutbox.save(Object.assign({}, box, { entries: left }));
   else await self.PrismOutbox.clear();
   // If a copy of the app happens to be open, let it tick the entries off at once.

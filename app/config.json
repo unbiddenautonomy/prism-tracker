@@ -2,7 +2,6 @@
   "_help": "Built-in starting setup. Once the Google Sheet is connected, its tabs take over and this file is only a fallback. Units are assumed kg. The three products are samples (Y111, Y48, Pink7) and the R1 'Bag' container is a placeholder. Recipe amounts are per ONE batch.",
   "_colors": "Colors are optional hex codes like \"#00F5A0\". A product uses its own 'color', else its 'category' color from categoryColors, else an automatic neon color. A raw material uses its own 'color'; if left \"\" it gets a shade from its first letter: R = red, Y = yellow, S = white, P = purple.",
   "appName": "Prism",
-  "ownerPin": "1234",
   "sheet": { "url": "", "key": "" },
 
   "categoryColors": {

@@ -153,7 +153,7 @@ function dashboard(model, cfg) {
   const d = Number(model.date.slice(8, 10));
   return [
     model.warnings.length ? h('div', { class: 'warn-box' }, h('b', null, L.warnings), h('ul', null, model.warnings.map((w) => h('li', null, w)))) : null,
-    model.stock ? lowStockBox(model.stock.filter((r) => r.low), !!window.PRISM_ADMIN) : null,
+    model.stock ? lowStockBox(model.stock.filter((r) => r.low), store.isAdmin()) : null,
     h('div', { class: 'kpis kpis-3' },
       kpi(L.batchesToday, fmtNum(model.today.batches), model.series.batches, EMERALD()),
       kpi(L.wasteToday, String(model.today.wasteCount), model.series.waste, AMBER()),
@@ -230,13 +230,11 @@ export function reportScreen() {
   }
 
   load();
-  const isAdmin = !!window.PRISM_ADMIN; // opened from the Prism Admin icon
   return {
-    flow: isAdmin ? 'Prism Admin' : t('report'),
-    back: isAdmin ? false : undefined,
+    flow: t('report'),
     tone: 'purple',
     body: [
-      isAdmin ? h('button', { class: 'btn btn-primary btn-stock', onclick: () => nav.go('stock') }, icon('stack', 20), t('stockTitle')) : null,
+      h('button', { class: 'btn btn-primary btn-stock', onclick: () => nav.go('stock') }, icon('stack', 20), t('stockTitle')),
       h(
         'div',
         { class: 'report-nav glass' },
@@ -255,14 +253,6 @@ export function reportScreen() {
         } }, icon('refresh', 18), t('refresh')),
         h('button', { class: 'btn', onclick: share }, icon('share', 18), t('share'))
       ),
-      isAdmin
-        ? h(
-            'div',
-            { class: 'duo' },
-            h('button', { class: 'btn', onclick: () => nav.go('recipes') }, icon('flask', 18), t('setRecipes')),
-            h('button', { class: 'btn', onclick: () => nav.go('settings') }, icon('sliders', 18), t('settings'))
-          )
-        : null,
     ],
   };
 }

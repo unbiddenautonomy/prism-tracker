@@ -15,17 +15,19 @@ var today = Utilities.formatDate(new Date(), 'x', 'yyyy-MM-dd');
 var yesterday = addDays(today, -1);
 
 // 1. setup
-setup();
-check('tabs created', ['Materials', 'Recipes', 'Workers', 'Settings', 'Entries', 'Material Use', 'Phones', 'Categories'].every(function (n) { return !!sheet(n); }));
+var setupMsg = setup();
+check('tabs created', ['Materials', 'Recipes', 'Users', 'Settings', 'Entries', 'Material Use', 'Phones', 'Categories'].every(function (n) { return !!sheet(n); }));
 check('blank Sheet1 removed', !sheet('Sheet1'));
 check('9 materials seeded', rows('Materials').length === 9, rows('Materials').length);
 check('recipes header has codes', sheet('Recipes').getRange(1, 1, 1, 15).getValues()[0].slice(6).join(',') === 'R1,R5,Y1,Y5,Y8,S1,S2,S3,P2');
 check('3 sample products', rows('Recipes').length === 3);
 var s = readSettings_();
 check('secret key generated', s.key.length >= 16, s.key);
-check('PIN kept as text', s.pin === '1234', s.pin);
+check('a new sheet has no old-phone window', s.oldPhonesUntil === '', s.oldPhonesUntil);
+var adminCode = (/Admin invite code: (\d{6})/.exec(setupMsg) || [])[1];
+check('setup hands out an admin invite code', !!adminCode, setupMsg);
 check('hourly + weekly triggers', __triggers.length === 2 && __triggers.some(function (t) { return t.fn === 'hourlyCheck'; }) && __triggers.some(function (t) { return t.fn === 'weeklyBackup'; }), __triggers.map(function (t) { return t.fn; }));
-setup(); // running again must not duplicate anything
+var setupMsg2 = setup(); // running again must not duplicate anything
 check('setup is safe to re-run', rows('Materials').length === 9 && rows('Recipes').length === 3 && __triggers.length === 2 && rows('Settings').length === 7, [rows('Settings').length, __triggers.length]);
 
 var seeded = readConfig_().products;
@@ -35,11 +37,19 @@ check('sample products seeded with recipes',
   seeded.map(function (p) { return p.name + JSON.stringify(p.recipe); }));
 check('sample product colors seeded', seeded[0].color === '#FFD23F' && seeded[2].color === '#FF4D8D', seeded.map(function (p) { return p.color; }));
 check('Hindi batch note seeded', seeded[0].batchNote_hi === 'नमूना · 1 बैच = 1 kg', seeded[0].batchNote_hi);
-check('2 workers seeded', rows('Workers').length === 2 && rows('Workers')[0][0] === 'Salimbhai', rows('Workers'));
+check('2 workers + 1 admin seeded in Users', rows('Users').length === 3 && rows('Users')[0][1] === 'Salimbhai' && rows('Users')[0][3] === 'worker' && rows('Users')[2][3] === 'admin', rows('Users'));
+var adminCode2 = (/Admin invite code: (\d{6})/.exec(setupMsg2) || [])[1];
+check('re-running setup before the admin joined gives a fresh code, and the old one stops', adminCode2 && adminCode2 !== adminCode && post({ key: s.key, action: 'checkInvite', code: adminCode }).error === 'bad-invite');
+var adminJoin = post({ key: s.key, action: 'join', code: adminCode2, pin: '135790', phoneId: 'admin-phone-0001', phone: 'Admin iPhone', appVersion: '0.4.0' });
+check('the admin joins with the invite and a 6-digit PIN', adminJoin.ok && adminJoin.token && adminJoin.me.role === 'admin', adminJoin);
+var adminTok = adminJoin.token;
+check('setup gives no new code once the admin has a PIN', !/Admin invite code/.test(setup()));
+check('setup is still safe to re-run with Users', rows('Users').length === 3);
 
 // 2. auth
 check('wrong key rejected', post({ key: 'nope', action: 'ping' }).error === 'bad-key');
 var ping = post({ key: s.key, action: 'ping' });
+check('a key alone cannot sync on a new sheet', post({ key: s.key, action: 'sync', entries: [] }).error === 'login-needed');
 check('ping ok', ping.ok && ping.products === 3, ping);
 
 // 3. sync
@@ -50,7 +60,7 @@ var e1 = mk('e1', { type: 'production', product: 'Y111', batches: 3, lines: [{ m
 var e2 = mk('e2', { type: 'waste', material: 'R1', qty: 50, unit: 'kg', entered: '2 × Bag (25 kg)', reason: 'spill', note: 'drum tipped', lines: [{ material: 'R1', qty: 50, unit: 'kg' }] });
 var e3 = mk('e3', { type: 'waste', date: yesterday, product: 'Y48', batches: 0.5, reason: 'failed', lines: [{ material: 'Y1', qty: 0.25, unit: 'kg' }, { material: 'P2', qty: 0.1, unit: 'kg' }] });
 var e4 = mk('e4', { type: 'production', product: 'Pink7', batches: 1, status: 'deleted', lines: [{ material: 'R1', qty: 0.6, unit: 'kg' }] });
-var res = post({ key: s.key, action: 'sync', phone: 'Phone A', worker: 'Salimbhai', appVersion: '0.1.0', entries: [e1, e2, e3, e4] });
+var res = post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', worker: 'Salimbhai', appVersion: '0.1.0', entries: [e1, e2, e3, e4] });
 check('sync ok', res.ok, res);
 check('all ids acknowledged', res.saved.sort().join() === 'e1,e2,e3,e4', res.saved);
 check('config returned', res.config && res.config.products.length === 3 && res.config.materials.length === 9);
@@ -62,34 +72,34 @@ check('updated stays text', typeof r0[colOf_('updatedAt') - 1] === 'string');
 check('reason label written', rows('Entries')[1][colOf_('reason') - 1] === 'Spill');
 check('deleted shown as DELETED', rows('Entries')[3][colOf_('status') - 1] === 'DELETED');
 check('readable raw text', r0[colOf_('rawText') - 1] === 'Y1 2.4 kg, Y5 0.9 kg, P2 0.3 kg', r0[colOf_('rawText') - 1]);
-check('phone recorded', rows('Phones').length === 1 && rows('Phones')[0][0] === 'Phone A');
+check('phone recorded under its Phone ID, renamed by the sync', rows('Phones').length === 1 && rows('Phones')[0][0] === 'Phone A' && rows('Phones')[0][4] === 'admin-phone-0001', rows('Phones'));
 
 // 4. resend -> no duplicates
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [e1, e2, e3, e4] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [e1, e2, e3, e4] });
 check('resend makes no duplicates', rows('Entries').length === 4 && rows('Material Use').length === 6);
 
 // 5. newer edit replaces row + material use
 var e1b = Object.assign({}, e1, { batches: 5, updatedAt: '2026-11-03T03:10:00.000Z', lines: [{ material: 'Y1', qty: 4, unit: 'kg' }, { material: 'Y5', qty: 1.5, unit: 'kg' }, { material: 'P2', qty: 0.5, unit: 'kg' }] });
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [e1b] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [e1b] });
 var batchesNow = rows('Entries').filter(function (r) { return r[colOf_('id') - 1] === 'e1'; })[0][colOf_('batches') - 1];
 check('edit updated batches', batchesNow === 5, batchesNow);
 var y1Use = rows('Material Use').filter(function (r) { return r[9] === 'e1' && r[2] === 'Y1'; });
 check('material use replaced, not doubled', y1Use.length === 1 && y1Use[0][3] === 4, y1Use);
 
 // 6. older version ignored
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [e1] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [e1] });
 batchesNow = rows('Entries').filter(function (r) { return r[colOf_('id') - 1] === 'e1'; })[0][colOf_('batches') - 1];
 check('older version ignored', batchesNow === 5, batchesNow);
 
 // 7. delete later
 var e2del = Object.assign({}, e2, { status: 'deleted', updatedAt: '2026-11-03T03:20:00.000Z' });
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [e2del] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [e2del] });
 check('deleting removes its material use rows', rows('Material Use').filter(function (r) { return r[9] === 'e2'; }).length === 0);
 
 // 8. second phone
 var b1 = mk('b1', { phone: 'Phone B', worker: 'Son', type: 'production', product: 'Y48', batches: 2, time: '11:30', lines: [{ material: 'Y1', qty: 1, unit: 'kg' }, { material: 'Y5', qty: 1, unit: 'kg' }, { material: 'P2', qty: 0.4, unit: 'kg' }] });
-post({ key: s.key, action: 'sync', phone: 'Phone B', worker: 'Son', entries: [b1] });
-check('two phones listed', rows('Phones').length === 2);
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone B', worker: 'Son', entries: [b1] });
+check('still one phone row for the one logged-in phone', rows('Phones').length === 1);
 
 // 9. owner edits recipes badly -> warnings (Recipes columns: 1-6 fixed, R1 = column 7)
 var rec = sheet('Recipes');
@@ -131,7 +141,7 @@ cfg = readConfig_();
 check('recipe columns found by name after moving', cfg.products[2].color === '#FF00AA' && cfg.products[0].recipe.Y1 === 0.8, [cfg.products[2].color, cfg.products[0].recipe]);
 
 // 10. report action
-var rep = post({ key: s.key, action: 'report', day: today });
+var rep = post({ key: s.key, token: adminTok, action: 'report', day: today });
 check('report returns month entries', rep.ok && rep.entries.length === 5, rep.entries && rep.entries.length);
 var model = buildReportModel({ entries: rep.entries, config: rep.config, date: today, phones: rep.phones, source: 'sheet' });
 check('today batches = 5 + 2', model.today.batches === 7, model.today.batches);
@@ -146,7 +156,7 @@ check('reason read back as key', model.month.reasons.length === 1 && model.month
 // 11. sheet-column guard
 var en = sheet('Entries');
 en.getRange(1, 1).setValue('Day');
-var bad = post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [mk('zz', { type: 'production', product: 'x', batches: 1, lines: [] })] });
+var bad = post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [mk('zz', { type: 'production', product: 'x', batches: 1, lines: [] })] });
 check('renamed column is caught, not written', !bad.ok && bad.error.indexOf('sheet-columns-changed') === 0 && rows('Entries').length === 5, bad);
 en.getRange(1, 1).setValue('Date');
 
@@ -202,7 +212,7 @@ var st = [
   mk('w1', { type: 'waste', material: 'S2', qty: 10, unit: 'kg', reason: 'spill', lines: [{ material: 'S2', qty: 10, unit: 'kg' }] }),
   mk('st2', { type: 'stock', move: 'out', material: 'S2', qty: 5, unit: 'kg', time: '12:00', worker: 'Owner', phone: 'Admin', lines: [{ material: 'S2', qty: 5, unit: 'kg' }] }),
 ];
-res = post({ key: s.key, action: 'sync', phone: 'Admin', worker: 'Owner', entries: st });
+res = post({ key: s.key, token: adminTok, action: 'sync', phone: 'Admin', worker: 'Owner', entries: st });
 check('stock entries sync', res.ok && res.saved.length === 5, res);
 var stRows = rows('Entries').filter(function (r) { return r[colOf_('id') - 1] === 'st1' || r[colOf_('id') - 1] === 'st2'; });
 check('stock rows labelled Stock in / Stock out', stRows.length === 2 && stRows[0][colOf_('type') - 1] === 'Stock in' && stRows[1][colOf_('type') - 1] === 'Stock out', stRows.map(function (r) { return r[colOf_('type') - 1]; }));
@@ -223,50 +233,50 @@ var model2 = buildReportModel({ entries: readAllEntries_(), config: readConfig_(
 check('stock entries are not counted as production or a worker', model2.today.workers.every(function (w) { return w.worker !== 'Owner'; }) && model2.today.entryCount === model.today.entryCount + 2, model2.today.workers);
 
 // alert level from the admin app
-var bad1 = post({ key: s.key, action: 'setLowStock', material: 'S2', value: 'lots' });
+var bad1 = post({ key: s.key, token: adminTok, action: 'setLowStock', material: 'S2', value: 'lots' });
 check('bad alert level rejected', !bad1.ok && bad1.error === 'bad-number', bad1);
-var bad2 = post({ key: s.key, action: 'setLowStock', material: 'Q9', value: 5 });
+var bad2 = post({ key: s.key, token: adminTok, action: 'setLowStock', material: 'Q9', value: 5 });
 check('unknown material rejected', !bad2.ok && bad2.error === 'unknown-material', bad2);
-var setRes = post({ key: s.key, action: 'setLowStock', material: 'S2', value: 60 });
+var setRes = post({ key: s.key, token: adminTok, action: 'setLowStock', material: 'S2', value: 60 });
 check('alert level saved', setRes.ok && stockOf(setRes.config.materials, 'S2').lowStock === 60 && sheet('Materials').getRange(8, 9).getValue() === 60, setRes);
 check('Materials has the alert column', sheet('Materials').getRange(1, 9).getValue() === 'Low stock alert');
 check('S2 now low (55 < 60)', stockOf(setRes.stock, 'S2').low && sRow('S2')[9] === 'LOW');
 check('low stock email sent at once', __mail.length === mailBefore + 1 && __mail[__mail.length - 1].subject.indexOf('low stock') >= 0 && __mail[__mail.length - 1].subject.indexOf('S2') >= 0, __mail[__mail.length - 1] && __mail[__mail.length - 1].subject);
 check('low stock email lists left + alert level', __mail[__mail.length - 1].htmlBody.indexOf('55 kg') >= 0 && __mail[__mail.length - 1].htmlBody.indexOf('60 kg') >= 0);
-post({ key: s.key, action: 'sync', phone: 'Admin', entries: [mk('p2', { type: 'production', product: 'Y111', batches: 1, time: '13:00', lines: [{ material: 'S2', qty: 1, unit: 'kg' }] })] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Admin', entries: [mk('p2', { type: 'production', product: 'Y111', batches: 1, time: '13:00', lines: [{ material: 'S2', qty: 1, unit: 'kg' }] })] });
 hourlyCheck();
 check('no repeat email while still low', __mail.length === mailBefore + 1, __mail.length - mailBefore);
-post({ key: s.key, action: 'sync', phone: 'Admin', entries: [mk('st3', { type: 'stock', move: 'in', material: 'S2', qty: 50, unit: 'kg', time: '14:00', lines: [{ material: 'S2', qty: 50, unit: 'kg' }] })] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Admin', entries: [mk('st3', { type: 'stock', move: 'in', material: 'S2', qty: 50, unit: 'kg', time: '14:00', lines: [{ material: 'S2', qty: 50, unit: 'kg' }] })] });
 check('back above the alert level after a delivery', stockOf(stockNow_(), 'S2').left === 104 && !stockOf(stockNow_(), 'S2').low && sRow('S2')[9] === 'OK');
-post({ key: s.key, action: 'sync', phone: 'Admin', entries: [mk('p3', { type: 'production', product: 'Y111', batches: 1, time: '15:00', lines: [{ material: 'S2', qty: 50, unit: 'kg' }] })] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Admin', entries: [mk('p3', { type: 'production', product: 'Y111', batches: 1, time: '15:00', lines: [{ material: 'S2', qty: 50, unit: 'kg' }] })] });
 check('falling low again emails again', __mail.length === mailBefore + 2, __mail.length - mailBefore);
 var del3 = Object.assign({}, st[4], { status: 'deleted', updatedAt: '2026-11-03T04:00:00.000Z' });
-post({ key: s.key, action: 'sync', phone: 'Admin', entries: [del3] });
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Admin', entries: [del3] });
 check('deleting a stock entry undoes it', stockOf(stockNow_(), 'S2').left === 59, stockOf(stockNow_(), 'S2').left);
 
 // stock + report actions, daily email
-var stockRes = post({ key: s.key, action: 'stock' });
+var stockRes = post({ key: s.key, token: adminTok, action: 'stock' });
 check('stock action', stockRes.ok && stockOf(stockRes.stock, 'S2').left === 59 && stockRes.today === today, stockRes);
-var repRes = post({ key: s.key, action: 'report', day: today });
+var repRes = post({ key: s.key, token: adminTok, action: 'report', day: today });
 check('report action includes stock', repRes.ok && stockOf(repRes.stock, 'S2').left === 59);
 sendReportNow();
 var daily = __mail[__mail.length - 1];
 check('daily email has the stock section', daily.htmlBody.indexOf('Raw material stock') >= 0 && daily.htmlBody.indexOf('59 kg') >= 0 && daily.body.indexOf('== Raw material stock') >= 0, daily.body);
 check('daily email warns about low stock at the top', daily.htmlBody.indexOf('Low stock: S2') >= 0 && daily.htmlBody.indexOf('Low stock: S2') < daily.htmlBody.indexOf('Raw material stock'));
-var clr = post({ key: s.key, action: 'setLowStock', material: 'S2', value: '' });
+var clr = post({ key: s.key, token: adminTok, action: 'setLowStock', material: 'S2', value: '' });
 check('alert level cleared', clr.ok && stockOf(clr.config.materials, 'S2').lowStock === 0 && !stockOf(clr.stock, 'S2').low && sheet('Materials').getRange(8, 9).getValue() === '');
 setup();
 check('setup keeps stock tab + alert column', sheet('Stock') && sRow('S2')[7] === 59 && sheet('Materials').getRange(1, 9).getValue() === 'Low stock alert');
 
 // 16. spoiled batch that was already recorded as made
-var oldSheetHead = sheet('Entries').getRange(1, ENTRY_COLS.length).getValue();
+var oldSheetHead = sheet('Entries').getRange(1, colOf_('madeBefore')).getValue();
 check('Entries has the Already made column', oldSheetHead === 'Already made', oldSheetHead);
-sheet('Entries').getRange(1, ENTRY_COLS.length).setValue('');
+[colOf_('madeBefore'), colOf_('userId'), colOf_('sentBy'), colOf_('phoneId')].forEach(function (c) { sheet('Entries').getRange(1, c).setValue(''); });
 var spoilA = mk('sp1', { type: 'waste', product: 'Y111', batches: 1, reason: 'failed', madeBefore: true, time: '16:00', lines: [{ material: 'S2', qty: 7, unit: 'kg' }] });
 var spoilB = mk('sp2', { type: 'waste', product: 'Y111', batches: 1, reason: 'failed', madeBefore: false, time: '16:05', lines: [{ material: 'S2', qty: 3, unit: 'kg' }] });
 var before16 = stockOf(stockNow_(), 'S2').left;
-res = post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [spoilA, spoilB] });
-check('older sheet gets the new column header by itself', res.ok && sheet('Entries').getRange(1, ENTRY_COLS.length).getValue() === 'Already made', res);
+res = post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [spoilA, spoilB] });
+check('older sheet gets the new column headers by itself', res.ok && sheet('Entries').getRange(1, colOf_('madeBefore')).getValue() === 'Already made' && sheet('Entries').getRange(1, colOf_('phoneId')).getValue() === 'Phone ID', res);
 var spRow = rows('Entries').filter(function (r) { return r[colOf_('id') - 1] === 'sp1'; })[0];
 check('Already made written as Yes', spRow[colOf_('madeBefore') - 1] === 'Yes', spRow[colOf_('madeBefore') - 1]);
 var spBack = readAllEntries_().filter(function (e) { return e.id === 'sp1' || e.id === 'sp2'; });
@@ -283,7 +293,7 @@ check('raw material waste can never be marked already made', matWaste.madeBefore
 // 17. the owner corrects a number by hand in the Entries tab
 function rowNum(id) { return rows('Entries').findIndex(function (r) { return r[colOf_('id') - 1] === id; }) + 2; }
 function entryBack(id) { return readAllEntries_().filter(function (e) { return e.id === id; })[0]; }
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [
   mk('h0', { type: 'stock', move: 'in', material: 'S3', qty: 100, unit: 'kg', time: '16:00', lines: [{ material: 'S3', qty: 100, unit: 'kg' }] }),
   mk('h1', { type: 'production', product: 'Y111', batches: 4, time: '17:00', lines: [{ material: 'S3', qty: 8, unit: 'kg' }] }),
 ] });
@@ -294,7 +304,7 @@ check('hand-edited Batches moves the stock with it (92 -> 98)', stockOf(stockNow
 var handModel = buildReportModel({ entries: readAllEntries_(), config: readConfig_(), date: today, source: 'sheet' });
 check('the report follows the hand edit', handModel.today.materials.filter(function (m) { return m.code === 'S3'; })[0].used === 2);
 
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [
   mk('h2', { type: 'waste', material: 'S3', qty: 10, unit: 'kg', reason: 'spill', time: '18:00', lines: [{ material: 'S3', qty: 10, unit: 'kg' }] }) ] });
 check('waste of 10 kg takes S3 to 88', stockOf(stockNow_(), 'S3').left === 88, stockOf(stockNow_(), 'S3').left);
 sheet('Entries').getRange(rowNum('h2'), colOf_('qty')).setValue(4); // 10 kg -> 4
@@ -311,7 +321,7 @@ check('an inserted Materials column does not scramble the materials',
   cfgIns.materials[0].code === 'R1' && cfgIns.materials[0].unit === 'kg' && cfgIns.materials[0].containers.length === 1 && cfgIns.materials[0].containers[0].size === 25,
   cfgIns.materials[0]);
 check('and raises no false warnings', !cfgIns.warnings.some(function (w) { return w.indexOf('Materials') === 0; }), cfgIns.warnings);
-var lowIns = post({ key: s.key, action: 'setLowStock', material: 'S3', value: 7 });
+var lowIns = post({ key: s.key, token: adminTok, action: 'setLowStock', material: 'S3', value: 7 });
 check('the alert level still goes into the right column', lowIns.ok && stockOf(lowIns.config.materials, 'S3').lowStock === 7, lowIns.error || lowIns.config);
 mSheet.data = mSheet.data.map(function (r) { var c = r.slice(); c.splice(2, 1); return c; });
 check('and is still there once the extra column goes', stockOf(readConfig_().materials, 'S3').lowStock === 7);
@@ -321,7 +331,7 @@ mSheet.getRange(1, 2).setValue('Name');
 
 // 19. text that starts with "=" must never become a live formula
 function fmtOf(tab, dataRow, col0) { return (sheet(tab).formats[dataRow] || {})[col0] || ''; }
-post({ key: s.key, action: 'sync', phone: '=2+2', worker: '=1+1', entries: [
+post({ key: s.key, token: adminTok, action: 'sync', phone: '=2+2', worker: '=1+1', entries: [
   mk('fz', { type: 'waste', material: '=A1', qty: 1, unit: '=B2', reason: 'spill', worker: '=IMPORTDATA("http://x.co")', phone: '=2+2', lines: [{ material: '=A1', qty: 1, unit: 'kg' }] }) ] });
 var fzRow = rowNum('fz') - 1; // 0-based into the fake sheet's data
 check('every text column of Entries is stored as plain text',
@@ -337,7 +347,7 @@ check('Stock: the name and date columns are plain text', fmtOf('Stock', 1, 0) ==
 
 // 20. impossible amounts and dates
 var s3Before = stockOf(stockNow_(), 'S3').left;
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [
   mk('neg', { type: 'waste', material: 'S3', qty: -500, unit: 'kg', reason: 'spill', time: '19:00', lines: [{ material: 'S3', qty: -500, unit: 'kg' }] }) ] });
 check('a negative waste can never ADD to stock', stockOf(stockNow_(), 'S3').left === s3Before, [s3Before, stockOf(stockNow_(), 'S3').left]);
 check('a phone clock years out lands on the sheet\'s today', cleanEntry_({ id: 'd1', type: 'production', date: '2031-01-01' }).date === today);
@@ -364,7 +374,7 @@ check('its subject says the day and how many entries', /backup - \d{4}-\d{2}-\d{
 var attached = (backupMail.attachments || []).map(function (f) { return f.getName(); });
 check('the tabs that cannot be worked out again are attached',
   attached.length === 5 && attached.some(function (n) { return n.indexOf('Entries-') === 0; }) && attached.some(function (n) { return n.indexOf('Recipes-') === 0; }) &&
-  attached.some(function (n) { return n.indexOf('Materials-') === 0; }) && attached.some(function (n) { return n.indexOf('Workers-') === 0; }) &&
+  attached.some(function (n) { return n.indexOf('Materials-') === 0; }) && attached.some(function (n) { return n.indexOf('Users-') === 0; }) &&
   attached.some(function (n) { return n.indexOf('Categories-') === 0; }), attached);
 check('the derived tabs are NOT attached', !attached.some(function (n) { return /^(Material-Use|Stock)-/.test(n); }), attached);
 check('the secret key is nowhere in the backup',
@@ -385,6 +395,8 @@ check('the backup time is recorded in Settings', /^\d{4}-\d{2}-\d{2} /.test(read
 check('the backup asks for no Drive access', typeof DriveApp === 'undefined');
 setup();
 check('setup keeps one of each trigger', __triggers.filter(function (t) { return t.fn === 'weeklyBackup'; }).length === 1 && __triggers.filter(function (t) { return t.fn === 'hourlyCheck'; }).length === 1, __triggers.map(function (t) { return t.fn; }));
+var usersCsv = (backupMail.attachments || []).filter(function (f) { return f.getName().indexOf('Users-') === 0; })[0].getDataAsString();
+check('the people CSV has no PINs or invite codes', usersCsv.indexOf('Admin') >= 0 && !rows('Users').some(function (r) { return r[4] && usersCsv.indexOf(r[4]) >= 0; }), usersCsv);
 check('the backup runs on a Sunday', __triggers.filter(function (t) { return t.fn === 'weeklyBackup'; })[0].day === 'SUNDAY');
 
 // 23. the admin app adding, changing and removing products
@@ -392,13 +404,13 @@ function productIn(res, name) { return (res.config.products || []).filter(functi
 function recipeRows(name) { return rows('Recipes').filter(function (r) { return r[0] === name; }); }
 function recipeHead() { var sh = sheet('Recipes'); return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String); }
 
-var addRes = post({ key: s.key, action: 'saveProduct', name: 'Blue9', name_hi: 'ब्लू9', batchNote: '1 batch = 20 kg', recipe: { S1: 1.5, P2: 0.25 } });
+var addRes = post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Blue9', name_hi: 'ब्लू9', batchNote: '1 batch = 20 kg', recipe: { S1: 1.5, P2: 0.25 } });
 check('a new product is added', addRes.ok && addRes.created === true, addRes);
 check('with its recipe', (productIn(addRes, 'Blue9') || {}).recipe && productIn(addRes, 'Blue9').recipe.S1 === 1.5 && productIn(addRes, 'Blue9').recipe.P2 === 0.25, productIn(addRes, 'Blue9'));
 check('with its Hindi name and note', productIn(addRes, 'Blue9').batchNote === '1 batch = 20 kg' && productIn(addRes, 'Blue9').name_hi.length > 0, productIn(addRes, 'Blue9'));
 check('as exactly one row in the Recipes tab', recipeRows('Blue9').length === 1, recipeRows('Blue9').length);
 
-var chg = post({ key: s.key, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2 } });
+var chg = post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2 } });
 check('changing it does not add a second row', chg.ok && chg.created === false && recipeRows('Blue9').length === 1, [chg.created, recipeRows('Blue9').length]);
 check('an amount cleared in the app is cleared in the sheet', productIn(chg, 'Blue9').recipe.S1 === 2 && !('P2' in productIn(chg, 'Blue9').recipe), productIn(chg, 'Blue9').recipe);
 
@@ -406,11 +418,11 @@ check('an amount cleared in the app is cleared in the sheet', productIn(chg, 'Bl
 var colorCol = recipeHead().indexOf('Color') + 1;
 var blueRow = rows('Recipes').findIndex(function (r) { return r[0] === 'Blue9'; }) + 2;
 sheet('Recipes').getRange(blueRow, colorCol).setValue('#123456');
-post({ key: s.key, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2 } });
+post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2 } });
 check('a colour set in the sheet is not wiped by the app', readConfig_().products.filter(function (p) { return p.name === 'Blue9'; })[0].color === '#123456',
   readConfig_().products.filter(function (p) { return p.name === 'Blue9'; })[0].color);
 
-var withY8 = post({ key: s.key, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2, Y8: 0.4 } });
+var withY8 = post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2, Y8: 0.4 } });
 check('a material that had no amount before is written', productIn(withY8, 'Blue9').recipe.Y8 === 0.4, productIn(withY8, 'Blue9').recipe);
 
 // the owner adds a brand new raw material, so Recipes has no column for it yet
@@ -418,26 +430,181 @@ var mTab = sheet('Materials');
 writeRows_(mTab, mTab.getLastRow() + 1, [['Q1', 'Q1', '', 'kg', '', '', '', '', '']], [1, 8]);
 check('the new raw material is read from the Materials tab', readConfig_().materials.some(function (m) { return m.code === 'Q1'; }));
 check('Recipes has no column for it yet', recipeHead().indexOf('Q1') < 0, recipeHead());
-var withQ = post({ key: s.key, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2, Q1: 0.75 } });
+var withQ = post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Blue9', recipe: { S1: 2, Q1: 0.75 } });
 check('saving a recipe that uses it adds the column', recipeHead().indexOf('Q1') >= 0, recipeHead());
 check('and the amount reads back', productIn(withQ, 'Blue9').recipe.Q1 === 0.75, productIn(withQ, 'Blue9').recipe);
 check('adding the column raises no warning', !readConfig_().warnings.some(function (w) { return w.indexOf('Q1') >= 0; }), readConfig_().warnings);
 
-check('a product with no name is refused', post({ key: s.key, action: 'saveProduct', name: '   ', recipe: { S1: 1 } }).error === 'no-name');
-check('a product with no amounts is refused', post({ key: s.key, action: 'saveProduct', name: 'Empty', recipe: {} }).error === 'no-amounts');
-check('a negative amount is refused', post({ key: s.key, action: 'saveProduct', name: 'Neg', recipe: { S1: -1 } }).error === 'bad-amount');
+check('a product with no name is refused', post({ key: s.key, token: adminTok, action: 'saveProduct', name: '   ', recipe: { S1: 1 } }).error === 'no-name');
+check('a product with no amounts is refused', post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Empty', recipe: {} }).error === 'no-amounts');
+check('a negative amount is refused', post({ key: s.key, token: adminTok, action: 'saveProduct', name: 'Neg', recipe: { S1: -1 } }).error === 'bad-amount');
 check('neither was written to the sheet', recipeRows('Empty').length === 0 && recipeRows('Neg').length === 0);
 
 // an entry recorded with this product must survive the product being removed
-post({ key: s.key, action: 'sync', phone: 'Phone A', entries: [
+post({ key: s.key, token: adminTok, action: 'sync', phone: 'Phone A', entries: [
   mk('b9', { type: 'production', product: 'Blue9', batches: 2, time: '20:00', lines: [{ material: 'S1', qty: 4, unit: 'kg' }] }) ] });
-var delRes = post({ key: s.key, action: 'deleteProduct', name: 'blue9' }); // capitals don't matter
+var delRes = post({ key: s.key, token: adminTok, action: 'deleteProduct', name: 'blue9' }); // capitals don't matter
 check('a product is removed', delRes.ok && !productIn(delRes, 'Blue9'), delRes.error || 'still there');
 check('its row is gone from the Recipes tab', recipeRows('Blue9').length === 0);
-check('removing an unknown product is refused', post({ key: s.key, action: 'deleteProduct', name: 'Nope' }).error === 'unknown-product');
+check('removing an unknown product is refused', post({ key: s.key, token: adminTok, action: 'deleteProduct', name: 'Nope' }).error === 'unknown-product');
 var afterDel = buildReportModel({ entries: readAllEntries_(), config: readConfig_(), date: today, source: 'sheet' });
 check('an entry recorded with it keeps its raw material', afterDel.today.production.some(function (r) { return r.product === 'Blue9' && r.batches === 2; }) &&
   afterDel.today.materials.filter(function (m) { return m.code === 'S1'; })[0].used >= 4,
   afterDel.today.production.map(function (r) { return r.product; }));
+
+// 24. people, invites, logins and what each role may do
+function as(tok, obj) { return post(Object.assign({ key: s.key, token: tok }, obj)); }
+function userRow(id) { return rows('Users').filter(function (r) { return r[0] === id; })[0]; }
+function entryRow(id) { return rows('Entries').filter(function (r) { return r[colOf_('id') - 1] === id; })[0]; }
+function cell(r, f) { return r[colOf_(f) - 1]; }
+var adminPin = userRow('u3')[4];
+check('a PIN is stored scrambled, never as typed', adminPin && adminPin !== '135790' && adminPin.length === 64, adminPin);
+check('phone tokens are stored scrambled too', rows('Phones')[0][7].length === 64 && rows('Phones')[0][7] !== adminTok);
+var hello = post({ key: s.key, action: 'hello' });
+check('the login screen lists only people with a PIN', hello.ok && hello.people.length === 1 && hello.people[0].name === 'Admin' && !('pin' in hello.people[0]), hello);
+check('hello needs the key', post({ key: 'nope', action: 'hello' }).error === 'bad-key');
+check('a wrong token is a login-needed', as('not-a-token', { action: 'stock' }).error === 'login-needed');
+
+var renamed = as(adminTok, { action: 'savePerson', id: 'u2', name: 'Worker Two', name_hi: 'वर्कर दो' });
+check('the admin renames a person', renamed.ok && userRow('u2')[1] === 'Worker Two' && userRow('u2')[2] === 'वर्कर दो', renamed);
+check('two people cannot share a name', as(adminTok, { action: 'savePerson', name: 'worker two' }).error === 'name-taken');
+check('the only admin cannot be made a worker', as(adminTok, { action: 'savePerson', id: 'u3', role: 'worker' }).error === 'last-admin' && userRow('u3')[3] === 'admin');
+check('or switched off', as(adminTok, { action: 'savePerson', id: 'u3', active: false }).error === 'last-admin');
+var added = as(adminTok, { action: 'savePerson', name: 'Helper', role: 'worker' });
+check('the admin adds a person', added.ok && added.saved === 'u4' && userRow('u4')[1] === 'Helper' && userRow('u4')[5] === 'Yes', added);
+
+var inv = as(adminTok, { action: 'makeInvite', id: 'u1' });
+check('an invite is a 6-digit code', inv.ok && /^\d{6}$/.test(inv.code) && inv.person.name === 'Salimbhai', inv);
+check('the code is stored scrambled', userRow('u1')[8] && userRow('u1')[8] !== inv.code && userRow('u1')[8].length === 64);
+check('People shows the invite waiting', inv.people.filter(function (p) { return p.id === 'u1'; })[0].invitePending === true);
+check('a wrong code is refused', post({ key: s.key, action: 'checkInvite', code: '000000' === inv.code ? '000001' : '000000' }).error === 'bad-invite');
+var peek = post({ key: s.key, action: 'checkInvite', code: inv.code });
+check('the right code says whose it is and the PIN length', peek.ok && peek.person.name === 'Salimbhai' && peek.person.pinLength === 4, peek);
+check('a worker PIN must be 4 digits', post({ key: s.key, action: 'join', code: inv.code, pin: '123456', phoneId: 'salim-phone-0001' }).error === 'bad-pin');
+var sj = post({ key: s.key, action: 'join', code: inv.code, pin: '2468', phoneId: 'salim-phone-0001', phone: 'Salim phone', appVersion: '0.4.0' });
+check('the worker joins', sj.ok && sj.token && sj.me.name === 'Salimbhai' && sj.me.role === 'worker' && sj.config.products.length > 0, sj);
+var wTok = sj.token;
+check('a used code stops working', post({ key: s.key, action: 'checkInvite', code: inv.code }).error === 'bad-invite');
+check('the login screen now lists the worker', post({ key: s.key, action: 'hello' }).people.some(function (p) { return p.name === 'Salimbhai'; }));
+
+['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'].forEach(function (a) {
+  check('a worker cannot ' + a, as(wTok, { action: a, name: 'X', id: 'u1', material: 'S2', value: 1, recipe: { S1: 1 } }).error === 'admin-only');
+});
+
+var wres = as(wTok, { action: 'sync', phone: 'Salim phone', appVersion: '0.4.0', entries: [
+  mk('w-new', { type: 'production', product: 'Y111', batches: 1, worker: 'Worker Two', time: '21:00', lines: [{ material: 'S1', qty: 1, unit: 'kg' }] }),
+  mk('w-stock', { type: 'stock', move: 'in', material: 'S1', qty: 999, unit: 'kg', lines: [{ material: 'S1', qty: 999, unit: 'kg' }] }),
+  Object.assign({}, b1, { batches: 9, updatedAt: '2026-11-03T05:00:00.000Z' }),
+  Object.assign({}, e3, { batches: 9, updatedAt: '2026-11-03T05:00:00.000Z' }),
+] });
+check('a worker sync answers saved and refused separately', wres.ok && wres.saved.join() === 'w-new' && wres.rejected.length === 3, wres.saved);
+function why(id) { return (wres.rejected.filter(function (r) { return r.id === id; })[0] || {}).error; }
+check('a worker cannot add or remove stock', why('w-stock') === 'admin-only' && !entryRow('w-stock'));
+check('a worker cannot change someone else\'s entry', why('b1') === 'not-yours' && cell(entryRow('b1'), 'batches') === 2);
+check('a worker cannot change their own entry from an earlier day', why('e3') === 'too-old' && cell(entryRow('e3'), 'batches') === 0.5, why('e3'));
+var wn = entryRow('w-new');
+check('the sheet writes the worker from the login, not from the phone', cell(wn, 'worker') === 'Salimbhai' && cell(wn, 'userId') === 'u1' && cell(wn, 'sentBy') === 'Salimbhai' && cell(wn, 'phoneId') === 'salim-phone-0001', wn);
+check('the reply says who is logged in', wres.me && wres.me.name === 'Salimbhai' && wres.me.role === 'worker');
+var wfix = as(wTok, { action: 'sync', entries: [Object.assign({}, mk('w-new', { type: 'production', product: 'Y111', batches: 2, time: '21:00', lines: [{ material: 'S1', qty: 2, unit: 'kg' }] }), { updatedAt: '2026-11-03T06:00:00.000Z' })] });
+check('a worker can change their own entry from today', wfix.saved.join() === 'w-new' && cell(entryRow('w-new'), 'batches') === 2, wfix);
+var resend = as(wTok, { action: 'sync', entries: [b1] });
+check('an entry the sheet already has is just acknowledged, even if not theirs', resend.saved.join() === 'b1' && !resend.rejected.length);
+var afix = as(adminTok, { action: 'sync', entries: [Object.assign({}, e3, { batches: 0.75, updatedAt: '2026-11-03T07:00:00.000Z' })] });
+check('the admin can change anyone\'s entry from any day', afix.saved.join() === 'e3' && cell(entryRow('e3'), 'batches') === 0.75 && cell(entryRow('e3'), 'worker') === 'Salimbhai' && cell(entryRow('e3'), 'userId') === 'u1', entryRow('e3'));
+var rescue = as(adminTok, { action: 'sync', entries: [mk('rescued', { type: 'waste', material: 'S1', qty: 1, unit: 'kg', reason: 'spill', worker: 'Salimbhai', userId: 'u1', lines: [{ material: 'S1', qty: 1, unit: 'kg' }] })] });
+check('entries the admin sends from a worker\'s phone keep that worker', rescue.ok && cell(entryRow('rescued'), 'worker') === 'Salimbhai' && cell(entryRow('rescued'), 'userId') === 'u1' && cell(entryRow('rescued'), 'sentBy') === 'Admin');
+
+// PIN tries
+for (var k = 0; k < 4; k++) post({ key: s.key, action: 'login', user: 'u1', pin: '0000', phoneId: 'salim-phone-0002' });
+var fifth = post({ key: s.key, action: 'login', user: 'u1', pin: '0000', phoneId: 'salim-phone-0002' });
+check('the fifth wrong PIN locks that person', fifth.error === 'locked' && fifth.until, fifth);
+check('while locked even the right PIN is refused', post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0002' }).error === 'locked');
+check('the lock is shown on People', as(adminTok, { action: 'listPeople' }).people.filter(function (p) { return p.id === 'u1'; })[0].locked === true);
+check('the phone already logged in keeps working', as(wTok, { action: 'sync', entries: [] }).ok);
+sheet('Users').getRange(userRow('u1') ? rows('Users').findIndex(function (r) { return r[0] === 'u1'; }) + 2 : 2, 8).setValue(''); // the admin clears "Locked until"
+var second = post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0002', phone: 'Salim tablet' });
+check('after the lock the right PIN logs a second phone in', second.ok && second.token && second.token !== wTok, second);
+check('a wrong PIN says how many tries are left', post({ key: s.key, action: 'login', user: 'u1', pin: '1111', phoneId: 'x-phone-0003' }).triesLeft === 4);
+check('an unknown person cannot log in', post({ key: s.key, action: 'login', user: 'u99', pin: '1', phoneId: 'x-phone-0003' }).error === 'unknown-user');
+check('nor someone who never chose a PIN', post({ key: s.key, action: 'login', user: 'u4', pin: '1234', phoneId: 'x-phone-0003' }).error === 'no-pin');
+check('a login needs a Phone ID', post({ key: s.key, action: 'login', user: 'u1', pin: '2468' }).error === 'no-phone-id');
+
+// revoke, log out, switch off
+var people = as(adminTok, { action: 'listPeople' });
+check('People lists the logged-in phones', people.phones.filter(function (p) { return p.userId === 'u1' && p.loggedIn; }).length === 2, people.phones);
+check('the admin cannot revoke their own phone', as(adminTok, { action: 'revokePhone', phoneId: 'admin-phone-0001' }).error === 'own-phone');
+var rv = as(adminTok, { action: 'revokePhone', phoneId: 'salim-phone-0002' });
+check('the admin revokes a phone', rv.ok && rv.phones.filter(function (p) { return p.phoneId === 'salim-phone-0002'; })[0].revoked === true);
+check('a revoked phone must log in again', as(second.token, { action: 'sync', entries: [] }).error === 'login-needed');
+check('the other phone of that person keeps working', as(wTok, { action: 'sync', entries: [] }).ok);
+check('a revoked phone is left out of the report', !readPhones_().some(function (p) { return p.phone === 'Salim tablet'; }));
+var back2 = post({ key: s.key, action: 'login', user: 'u1', pin: '2468', phoneId: 'salim-phone-0002' });
+check('logging in again on a revoked phone clears Revoked', back2.ok && !readPhoneRows_().filter(function (p) { return p.phoneId === 'salim-phone-0002'; })[0].revoked);
+check('log out', as(back2.token, { action: 'logout' }).ok && as(back2.token, { action: 'sync', entries: [] }).error === 'login-needed');
+var off = as(adminTok, { action: 'savePerson', id: 'u1', active: false });
+check('switching a person off logs out all their phones', off.ok && as(wTok, { action: 'sync', entries: [] }).error === 'login-needed');
+check('and takes them off the login screen', !post({ key: s.key, action: 'hello' }).people.some(function (p) { return p.id === 'u1'; }));
+check('and out of the worker list for reports', readConfig_().workers.indexOf('Salimbhai') < 0 && readConfig_().workers.indexOf('Worker Two') >= 0, readConfig_().workers);
+check('a switched-off person cannot get an invite', as(adminTok, { action: 'makeInvite', id: 'u1' }).error === 'not-active');
+as(adminTok, { action: 'savePerson', id: 'u1', active: true });
+var promote = as(adminTok, { action: 'savePerson', id: 'u4', role: 'admin' });
+check('a second admin can be added', promote.ok && userRow('u4')[3] === 'admin');
+var inv4 = as(adminTok, { action: 'makeInvite', id: 'u4' });
+check('an admin PIN must be 6 digits', post({ key: s.key, action: 'join', code: inv4.code, pin: '1234', phoneId: 'helper-phone-01' }).error === 'bad-pin');
+var hj = post({ key: s.key, action: 'join', code: inv4.code, pin: '112233', phoneId: 'helper-phone-01' });
+check('the second admin joins', hj.ok && hj.me.role === 'admin');
+check('with two admins, one may become a worker; their phone is logged out and needs a new PIN', as(adminTok, { action: 'savePerson', id: 'u4', role: 'worker' }).ok &&
+  as(hj.token, { action: 'sync', entries: [] }).error === 'login-needed' && userRow('u4')[4] === '');
+
+// wrong invite codes from everyone together are limited
+for (var q = 0; q < 12; q++) post({ key: s.key, action: 'checkInvite', code: '99999' + (q % 10) });
+var inv1 = as(adminTok, { action: 'makeInvite', id: 'u1' });
+check('after 10 wrong invite codes in an hour, even a right one waits', post({ key: s.key, action: 'checkInvite', code: inv1.code }).error === 'too-many-tries');
+__props.INVITE_FAILS = '';
+
+// phones still on 0.3.x
+var oldSync = function (entries) { return post({ key: s.key, action: 'sync', phone: 'Old phone', worker: 'Worker Two', appVersion: '0.3.1', entries: entries }); };
+check('with no date set, an old phone is told to log in', oldSync([]).error === 'login-needed');
+setSetting_('Old phones allowed until', addDays(today, 3));
+var old1 = oldSync([
+  mk('old-p', { type: 'production', product: 'Y111', batches: 1, worker: 'Worker Two', time: '22:00', lines: [{ material: 'S1', qty: 1, unit: 'kg' }] }),
+  mk('old-s', { type: 'stock', move: 'in', material: 'S1', qty: 10, unit: 'kg', lines: [{ material: 'S1', qty: 10, unit: 'kg' }] }),
+  Object.assign({}, mk('w-new', { type: 'production', product: 'Y111', batches: 7, lines: [] }), { updatedAt: '2026-11-03T09:00:00.000Z' }),
+]);
+check('until the date, an old phone may still send batches', old1.ok && old1.saved.join() === 'old-p' && cell(entryRow('old-p'), 'worker') === 'Worker Two' && cell(entryRow('old-p'), 'userId') === '', old1);
+check('but never stock', old1.rejected.some(function (r) { return r.id === 'old-s' && r.error === 'login-needed'; }) && !entryRow('old-s'));
+check('nor change an entry made by someone logged in', old1.rejected.some(function (r) { return r.id === 'w-new'; }) && cell(entryRow('w-new'), 'batches') === 2);
+check('and it is listed as an old phone', as(adminTok, { action: 'listPeople' }).oldPhones.some(function (p) { return p.phone === 'Old phone' && p.appVersion === '0.3.1'; }));
+check('an old phone still cannot use admin actions', post({ key: s.key, action: 'stock' }).error === 'login-needed');
+var up = post({ key: s.key, action: 'upgrade', worker: 'worker two', phoneId: 'w2-old-phone-1', phone: 'Old phone', appVersion: '0.4.0' });
+check('an old phone that updates is logged in by itself as its worker, no PIN asked', up.ok && up.token && up.me.name === 'Worker Two' && up.me.role === 'worker', up);
+check('and keeps working with that login', as(up.token, { action: 'sync', entries: [] }).ok);
+check('the silent update never makes an admin', post({ key: s.key, action: 'upgrade', worker: 'Admin', phoneId: 'sneaky-phone-001' }).error === 'login-needed');
+check('nor a name that is not in Users', post({ key: s.key, action: 'upgrade', worker: 'Stranger', phoneId: 'sneaky-phone-002' }).error === 'login-needed');
+check('nor without the key', post({ key: 'nope', action: 'upgrade', worker: 'Worker Two', phoneId: 'sneaky-phone-003' }).error === 'bad-key');
+setSetting_('Old phones allowed until', addDays(today, -1));
+check('after the date, an old phone must log in', oldSync([]).error === 'login-needed');
+check('and the silent update stops too', post({ key: s.key, action: 'upgrade', worker: 'Worker Two', phoneId: 'w2-old-phone-2' }).error === 'login-needed');
+check('a phone that updated in time stays logged in after the date', as(up.token, { action: 'sync', entries: [] }).ok);
+
+// an existing sheet from before 0.4.0 is moved over by "Set up / repair"
+var keepSs = __ss.sheets;
+__ss.sheets = [new FakeSheet('Sheet1')];
+__props.PRISM_SECRET = '';
+var w0 = ensureSheet_(__ss, 'Workers', ['Name']);
+writeRows_(w0, 2, [['Salimbhai'], ['Son']], [1]);
+var st0 = ensureSheet_(__ss, 'Settings', ['Setting', 'Value', 'What it means']);
+writeRows_(st0, 2, [['Secret key', 'old-key-123456789', ''], ['Owner PIN', '4321', '']], [2]);
+var p0 = ensureSheet_(__ss, 'Phones', ['Phone', 'Last sync', 'Worker', 'App version']);
+writeRows_(p0, 2, [['Phone A', '2026-12-01 10:00', 'Son', '0.3.1']], [1, 2, 3, 4]);
+var oldMsg = setup();
+check('the old sheet keeps its key', readSettings_().key === 'old-key-123456789');
+check('Users is built from the old Workers tab, plus an admin', rows('Users').map(function (r) { return r[1] + ':' + r[3]; }).join() === 'Salimbhai:worker,Son:worker,Admin:admin', rows('Users'));
+check('the Workers tab is left alone', rows('Workers').length === 2);
+check('old phones get two weeks', readSettings_().oldPhonesUntil === addDays(today, 14), readSettings_().oldPhonesUntil);
+check('the Phones tab gets the new columns', sheet('Phones').getRange(1, 1, 1, 10).getValues()[0].join() === PHONE_HEADERS.join() && rows('Phones')[0][0] === 'Phone A');
+check('and an admin invite is shown', /Admin invite code: \d{6}/.test(oldMsg));
+check('an old phone keeps syncing right after the update', post({ key: 'old-key-123456789', action: 'sync', phone: 'Phone A', worker: 'Son', entries: [] }).ok);
+__ss.sheets = keepSs;
 
 console.log(__fails ? ('\n' + __fails + ' FAILED') : '\nALL PASSED');
