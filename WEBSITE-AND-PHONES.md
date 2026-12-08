@@ -69,7 +69,7 @@ An old **Prism Admin** icon (from before 0.4.0) still opens for now and also ask
 3. The worker chooses a **4-digit PIN** and types it again. Done.
 4. To put it on the home screen: in **Chrome**, **⋮** → **Install app** (or **Add to Home screen**). Open Prism from the icon; it logs in the same way the first time.
 
-An invite works **once**, for **48 hours**. A forgotten PIN or a new phone: make a new invite.
+An invite works **once**, for **48 hours**. A new phone: **Code for a new phone** (they type the PIN they already have). A forgotten PIN: **Forgot PIN: reset code** (they choose a new one).
 
 **Phones that already had Prism before 0.4.0** need nothing at all. After the update they log themselves in as the worker they were already set to, with no PIN asked, for the first 14 days after the Sheet script is updated. Send those workers an invite some time later, so they have a PIN for when they next need to log in.
 

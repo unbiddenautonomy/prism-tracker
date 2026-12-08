@@ -32,7 +32,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 **Admin's first login.** "Set up / repair this sheet" (or the menu item "Make an admin invite code") shows a one-time code. On the admin phone: Connect (sheet link + key) → "I have an invite code" → choose a 6-digit PIN.
 
-**Adding a person.** People → Add a person → Make invite code → Send on WhatsApp. The link is `<site>/?s=<sheet link>&k=<key>&i=<code>`. Opening it fills in the connection, wipes the address bar, and goes straight to "Choose a 4-digit PIN". An invite works once, for 48 hours; a new one replaces the old. A forgotten PIN or a new phone: send a new invite.
+**Adding a person.** People → Add a person → Make invite code → Send on WhatsApp. The link is `<site>/?s=<sheet link>&k=<key>&i=<code>`. Opening it fills in the connection, wipes the address bar, and goes straight to "Choose a 4-digit PIN". An invite works once, for 48 hours; a new one replaces the old. A new phone for someone who already has a PIN: **Code for a new phone**; the new phone asks "Enter your PIN" and checks the PIN they have (wrong tries count toward the lock), never changing it. A forgotten PIN: **Forgot PIN: reset code**; it lets them choose a new PIN, and the old one works until then. In the Users tab a reset invite is stored as `reset:<hash>`. The Sheet menu's **Make an admin invite code** is always a reset code, since it is the way back in when no admin phone works.
 
 **Logging in again** (after log out or revoke): tap your name, type your PIN. Five wrong PINs lock that person for 15 minutes. Ten wrong invite codes in an hour, from all phones together, pause invites for an hour.
 

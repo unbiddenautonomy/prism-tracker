@@ -186,9 +186,9 @@ function personScreen(id) {
 
   if (!isNew) {
     const inv = lastInvite && lastInvite.id === p.id ? lastInvite : null;
-    const makeInvite = async () => {
+    const makeInvite = async (resetPin) => {
       try {
-        const res = await sync.makeInvite(p.id);
+        const res = await sync.makeInvite(p.id, resetPin);
         data = res;
         lastInvite = { id: p.id, code: res.code, expires: res.expires };
         nav.replace('people/' + encodeURIComponent(p.id));
@@ -206,8 +206,9 @@ function personScreen(id) {
               h('button', { class: 'btn btn-primary', onclick: () => shareInvite(p, inv) }, icon('share', 18), t('inviteShare')),
             ]
           : [
-              h('p', { class: 'hint' }, p.invitePending ? t('invitePendingHint', { time: when(p.inviteExpires) }) : p.hasPin ? t('inviteResetHint') : t('inviteFirstHint')),
-              p.active ? h('button', { class: 'btn', onclick: makeInvite }, icon('key', 18), p.invitePending ? t('inviteNew') : t('inviteMake')) : null,
+              h('p', { class: 'hint' }, p.invitePending ? t('invitePendingHint', { time: when(p.inviteExpires) }) : p.hasPin ? t('invitePhoneHint') : t('inviteFirstHint')),
+              p.active ? h('button', { class: 'btn', onclick: () => makeInvite(false) }, icon('key', 18), p.hasPin ? t('invitePhone') : p.invitePending ? t('inviteNew') : t('inviteMake')) : null,
+              p.active && p.hasPin ? h('button', { class: 'btn', onclick: () => makeInvite(true) }, icon('key', 18), t('inviteResetPin')) : null,
             ])
     );
     const phones = phonesOf(p.id);

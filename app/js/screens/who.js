@@ -206,9 +206,27 @@ export function joinScreen(args) {
     }
     const length = invite.person.pinLength || 4;
     const again = step === 'again';
+    const keepPin = !!invite.person.keepPin;
     const pad = pinPad({
       length,
       check: async (typed) => {
+        if (keepPin) {
+          // They already have a PIN: a new phone only checks it.
+          try {
+            await sync.join(invite.code, typed);
+          } catch (err) {
+            const d = (err && err.data) || {};
+            if (err.message === 'wrong-pin') return d.triesLeft ? t('pinWrongLeft', { n: d.triesLeft }) : t('pinWrong');
+            if (err.message === 'locked') return t('pinLocked');
+            if (err.message === 'bad-invite') return t('inviteBad');
+            if (err.message === 'too-many-tries') return t('inviteWait');
+            return problem(err);
+          }
+          invite = { code: '', person: null, pin: '', auto: false };
+          keepUnlocked();
+          nav.goHome();
+          return true;
+        }
         if (!again) {
           invite.pin = typed;
           nav.go('join/again');
@@ -231,8 +249,8 @@ export function joinScreen(args) {
     return {
       flow: t('inviteFlow'),
       tone: 'slate',
-      heading: again ? t('pinAgainTitle') : t('pinChooseTitle', { n: length }),
-      sub: again ? t('pinAgainSub') : t('pinChooseSub', { name: nameOf(invite.person) }),
+      heading: keepPin ? t('pinEnterTitle') : again ? t('pinAgainTitle') : t('pinChooseTitle', { n: length }),
+      sub: keepPin ? t('pinEnterSub', { name: nameOf(invite.person) }) : again ? t('pinAgainSub') : t('pinChooseSub', { name: nameOf(invite.person) }),
       body: [pad.dots, pad.msg, pad.pad],
     };
   }

@@ -1112,7 +1112,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.5.0';
+const PRISM_VERSION = '0.5.1';
 
 const TAB = {
   materials: 'Materials',
@@ -2131,12 +2131,19 @@ function hello_() {
 }
 
 function login_(req) {
-  const now = Date.now();
   const u = readUsers_().filter((x) => x.id === String(req.user || '') && x.active)[0];
   if (!u) return { ok: false, error: 'unknown-user' };
   if (!u.pin) return { ok: false, error: 'no-pin' };
+  const bad = checkPin_(u, req.pin);
+  return bad || startSession_(u, req);
+}
+
+// Null when the PIN is right; otherwise the error to send back. Counts wrong tries
+// and locks the person for a while after too many.
+function checkPin_(u, pin) {
+  const now = Date.now();
   if (isLocked_(u, now)) return { ok: false, error: 'locked', until: u.lockedUntil };
-  if (pinHash_(u.id, String(req.pin || '')) !== u.pin) {
+  if (pinHash_(u.id, String(pin || '')) !== u.pin) {
     u.tries += 1;
     let error = 'wrong-pin';
     if (u.tries >= MAX_PIN_TRIES) {
@@ -2152,7 +2159,7 @@ function login_(req) {
     u.lockedUntil = '';
     writeUser_(u);
   }
-  return startSession_(u, req);
+  return null;
 }
 
 // Wrong invite codes are counted for all phones together, so 6 digits can't be tried one by one.
@@ -2173,10 +2180,19 @@ function inviteFailsBlocked_(add) {
   return f.n >= MAX_INVITE_FAILS;
 }
 
+// An invite for someone who already has a PIN only asks for that PIN (a new phone),
+// unless the admin made it to reset a forgotten PIN: then it is stored as 'reset:<hash>'.
+const RESET_MARK = 'reset:';
+
 function userByInvite_(code) {
   const now = Date.now();
   const h = hash_('invite|' + String(code || '').replace(/\D/g, ''));
-  return readUsers_().filter((u) => u.active && hasInvite_(u, now) && u.invite === h)[0] || null;
+  return readUsers_().filter((u) => u.active && hasInvite_(u, now) && u.invite.replace(RESET_MARK, '') === h)[0] || null;
+}
+
+// True when this invite should only check the PIN the person already has.
+function inviteKeepsPin_(u) {
+  return !!u.pin && u.invite.indexOf(RESET_MARK) !== 0;
 }
 
 // Step 1 of using an invite: whose is it? Nothing is used up yet.
@@ -2187,7 +2203,7 @@ function checkInvite_(req) {
     inviteFailsBlocked_(true);
     return { ok: false, error: 'bad-invite' };
   }
-  return { ok: true, person: me_(u) };
+  return { ok: true, person: Object.assign(me_(u), { keepPin: inviteKeepsPin_(u) }) };
 }
 
 // Step 2: the code plus the PIN they chose. The code then stops working.
@@ -2199,8 +2215,14 @@ function join_(req) {
     return { ok: false, error: 'bad-invite' };
   }
   const pin = String(req.pin || '');
-  if (!new RegExp('^\\d{' + PIN_LENGTH[u.role] + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: PIN_LENGTH[u.role] };
-  u.pin = pinHash_(u.id, pin);
+  if (inviteKeepsPin_(u)) {
+    // A new phone for someone who has a PIN: check it, never change it.
+    const bad = checkPin_(u, pin);
+    if (bad) return bad;
+  } else {
+    if (!new RegExp('^\\d{' + PIN_LENGTH[u.role] + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: PIN_LENGTH[u.role] };
+    u.pin = pinHash_(u.id, pin);
+  }
   u.invite = '';
   u.inviteExpires = '';
   u.tries = 0;
@@ -2292,7 +2314,7 @@ function makeInvite_(req) {
   if (!u) return { ok: false, error: 'unknown-user' };
   if (!u.active) return { ok: false, error: 'not-active' };
   const code = newInviteCode_();
-  u.invite = hash_('invite|' + code);
+  u.invite = (req.resetPin === true && u.pin ? RESET_MARK : '') + hash_('invite|' + code);
   u.inviteExpires = new Date(Date.now() + INVITE_HOURS * 3600000).toISOString();
   u.tries = 0;
   u.lockedUntil = '';
@@ -2837,7 +2859,8 @@ function adminInvite_() {
     admin = { id: nextUserId_(users), name: 'Admin', name_hi: '', role: 'admin', pin: '', active: true, tries: 0, lockedUntil: '', invite: '', inviteExpires: '' };
     writeUser_(admin);
   }
-  const res = makeInvite_({ id: admin.id });
+  // From the Sheet menu this is the way back in after a forgotten PIN, so it lets them choose a new one.
+  const res = makeInvite_({ id: admin.id, resetPin: true });
   return { code: res.code, name: admin.name };
 }
 
@@ -2851,7 +2874,7 @@ function inviteAdmin() {
   } finally {
     lock.releaseLock();
   }
-  notify_('Admin invite code for ' + invite.name + ':\n\n' + invite.code + '\n\nValid for ' + INVITE_HOURS + ' hours, once. On the admin phone, open Prism, tap "I have an invite code" and type it.');
+  notify_('Admin invite code for ' + invite.name + ':\n\n' + invite.code + '\n\nValid for ' + INVITE_HOURS + ' hours, once. On the admin phone, open Prism, tap "I have an invite code", type it, then choose a new PIN.');
   return invite.code;
 }
 
