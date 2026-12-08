@@ -42,7 +42,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 ## Current state (8 Dec 2026)
 
-- **0.4.1 (month and year reports)**: the Report screen has a Day / Month / Year switch. The Sheet adds up month and year totals itself and sends only the totals (a year of entries never goes to the phone). Admin only, like the daily report: the Sheet answers `admin-only` to a worker's login. A Sheet still on 0.4.0 keeps working; month and year then show this phone's entries with a note to update the script.
+- **0.4.1 (month and year reports)**: the Report screen has a Day / Month / Year switch. The Sheet adds up month and year totals itself and sends only the totals (a year of entries never goes to the phone). Admin only, like the daily report: the Sheet answers `admin-only` to a worker's login. A Sheet still on 0.4.0 keeps working; month and year then show this phone's entries with a note to update the script. Report charts are interactive: tap a column to read that day or month and open it; tap a product to see who made it. Chart colours are the `--viz-*` tokens in `app.css`, checked for colour-blind separation in both themes.
 - **0.4.0 (logins and roles)** is on `main`. It replaced the `/` vs `/admin` split and the shared Owner PIN. The review in [IMPROVEMENTS.md](IMPROVEMENTS.md) found 22 problems; **18 are fixed**, including all three high ones (entries lost with two copies open, ~20 s open on weak signal, hand edits in the Sheet not updating stock).
 - `bash tools/sheet-tests/run.sh` passes **275 checks**. `Code.gs` and `site/` match their sources.
 - As of the last chat (not checkable from the code): the laptop is connected, the worker phones and admin iPhone are **not**, and the real recipes haven't been entered yet.
