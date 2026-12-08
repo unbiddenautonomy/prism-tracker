@@ -49,12 +49,12 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 ## Design rules
 
-- **Look:** "dark glass" by default, with a light theme (`data-theme="light"`). All colours are tokens in `app/css/app.css`; neon colours used as text get a darker shade in light mode so they stay readable.
+- **Look:** "calm" (Dec 2026): near-black surfaces by default, off-white in the light theme (`data-theme="light"`), thin borders, no glows, gradients or blur. Main buttons are neutral (white on dark, black on light). Colour is kept for meaning only: dye/material/product dots, a small dot per flow, report and stock bars, all softened with `filter: saturate()` so they read as pigment, not neon. The calm rules are the "Calm style" block at the end of `app/css/app.css`; put new component CSS above it and reuse existing classes. The top-left logo is the home-screen icon image (`icons/app-192.png`).
 - **Menus and flow:** Connect (new phone, or an invite link fills it in) → "Who are you?" + PIN → Home with three big buttons: **Batches made**, **Waste / Spill**, **Today's entries**. The admin's Home adds **Report**, **Stock**, **Recipes** and **People**. Each screen is a `#/name` address, so the Android back button steps back one screen.
-- **Tones per flow** (accent colour): batches and recipes green `#00F5A0`, waste orange `#FF9F00`, log and stock blue `#3D8BFF`, reports purple `#A855F7`, home/settings/who slate.
-- **Backdrops:** a soft aurora gradient behind every screen, tinted by the current tone. Top bar, dialogs and toasts are blurred glass.
+- **Flow colours** (only the small dot in the top bar, on Home icons and the step bar): batches and recipes green, waste orange, log and stock blue, reports purple, home/settings/who grey. Set as `--flow` per `tone-*` class; `--accent` is neutral.
+- **Backdrops:** plain background, no aurora. Top bar and bottom bar are solid.
 - **Material colours** by the first letter of the code: R red, Y yellow, S white, P purple, each code its own shade. Products use their own colour, else their category colour, else an automatic neon.
-- **Big targets:** 56 px main buttons, nothing under 44–48 px, smallest report text 13 px. Labels in both languages.
+- **Big targets:** main buttons 52 px, nothing under 44 px, smallest report text 13 px. Labels in both languages.
 - **Hindi:** no letter-spacing or capitals (they break Devanagari). One wording per term everywhere.
 - **Icons:** thin 24×24 line icons in `app/js/icons.js`, drawn in the current text colour.
 - **Art:** home-screen icons are a faceted glass prism. Prism splits a white beam into the app's three neon colours; Prism Admin throws a wide rainbow. Drawn by `tools/shortcuts/draw_icons.swift`.
