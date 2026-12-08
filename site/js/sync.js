@@ -315,6 +315,8 @@ export async function checkInvite(code) {
 export async function join(code, pin) {
   const s = store.getSettings();
   const data = await call({ action: 'join', code, pin, phoneId: store.phoneId(), phone: s.phone, appVersion: APP_VERSION });
+  // The code was enough: the sheet sends the key back, so nobody has to type it.
+  if (data.key) store.updateSettings({ sheetKey: data.key });
   return startSession(data, pin);
 }
 

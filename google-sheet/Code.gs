@@ -2359,19 +2359,23 @@ function doPost(e) {
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const s = readSettings_();
-    // The key (join code) is needed for everything, even to see the login screen.
-    if (!s.key || String(req.key || '') !== s.key) return json_({ ok: false, error: 'bad-key' });
     const a = req.action;
+    // A 6-digit invite code is enough to set up a phone, so nobody types the long key:
+    // a code that works sends the key back. Wrong codes are counted for all phones together.
+    if (a === 'checkInvite' || a === 'join') {
+      if (!s.key) return json_({ ok: false, error: 'bad-key' });
+      out = withLock_(() => (a === 'join' ? join_(req) : checkInvite_(req)));
+      if (out && out.ok && a === 'join') out.key = s.key;
+      return json_(out);
+    }
+    // The key is needed for everything else, even to see the login screen.
+    if (!s.key || String(req.key || '') !== s.key) return json_({ ok: false, error: 'bad-key' });
     if (a === 'ping') {
       out = { ok: true, sheetName: getSS_().getName(), products: readConfig_().products.length, version: PRISM_VERSION };
     } else if (a === 'hello') {
       out = hello_();
     } else if (a === 'login') {
       out = withLock_(() => login_(req));
-    } else if (a === 'checkInvite') {
-      out = withLock_(() => checkInvite_(req));
-    } else if (a === 'join') {
-      out = withLock_(() => join_(req));
     } else if (a === 'upgrade') {
       out = withLock_(() => upgrade_(req, s));
     } else {

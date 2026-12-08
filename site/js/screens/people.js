@@ -105,12 +105,14 @@ export function peopleScreen(args) {
 function inviteLink(code) {
   const conn = store.sheetConnection();
   const base = new URL('./', location.href).href;
-  return base + '?s=' + encodeURIComponent(conn.url) + '&k=' + encodeURIComponent(conn.key) + '&i=' + code;
+  // No key in the link: the 6-digit code is enough, and the sheet sends the key back.
+  return base + '?s=' + encodeURIComponent(conn.url) + '&i=' + code;
 }
 
 async function shareInvite(p, inv) {
   const link = inviteLink(inv.code);
-  const text = t('inviteShareText', { name: nameOf(p), code: inv.code, link });
+  const site = new URL('./', location.href).href;
+  const text = t('inviteShareText', { name: nameOf(p), code: inv.code.slice(0, 3) + ' ' + inv.code.slice(3), link, site });
   try {
     if (navigator.share) {
       await navigator.share({ title: t('inviteFlow'), text });

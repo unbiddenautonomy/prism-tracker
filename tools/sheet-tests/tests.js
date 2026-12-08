@@ -572,6 +572,20 @@ check('someone with no PIN chooses one even without resetPin', post({ key: s.key
   if (r) { r.token = ''; writePhoneRow_(r); } // log those test phones out again
 });
 
+// a 6-digit code alone sets up a phone: no key typed, the sheet sends it back
+var kc = as(adminTok, { action: 'makeInvite', id: 'u2' });
+check('checkInvite works without the key', post({ action: 'checkInvite', code: kc.code }).ok);
+check('a wrong code without the key is refused', post({ action: 'checkInvite', code: '000000' }).error === 'bad-invite');
+var kj = post({ action: 'join', code: kc.code, pin: '5555', phoneId: 'w2-code-only-phone' });
+check('join without the key logs in and sends the key back', kj.ok && kj.token && kj.key === s.key, kj);
+check('the key from join works for the next request', as(kj.token, { action: 'sync', entries: [] }).ok);
+check('without the key nothing else works', post({ action: 'hello' }).error === 'bad-key' && post({ token: kj.token, action: 'sync', entries: [] }).error === 'bad-key');
+check('a failed join does not send the key', !post({ action: 'join', code: '111111', pin: '5555', phoneId: 'x' }).key);
+var kr = readPhoneRows_().filter(function (p) { return p.phoneId === 'w2-code-only-phone'; })[0];
+kr.token = ''; writePhoneRow_(kr);
+var ku = readUsers_().filter(function (u) { return u.id === 'u2'; })[0];
+ku.pin = ''; writeUser_(ku); // the later checks expect Worker Two to have no PIN yet
+
 // revoke, log out, switch off
 var people = as(adminTok, { action: 'listPeople' });
 check('People lists the logged-in phones', people.phones.filter(function (p) { return p.userId === 'u1' && p.loggedIn; }).length === 2, people.phones);

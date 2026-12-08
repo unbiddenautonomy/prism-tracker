@@ -116,8 +116,10 @@ function render() {
   const route = nav.currentRoute();
   const loggedIn = !!store.getSession();
   if (!loggedIn && BEFORE_LOGIN.indexOf(route.name) < 0) {
-    // A new phone first needs the sheet link and the join code.
-    nav.replace(store.sheetConnection().url ? 'who' : 'connect');
+    // A new phone: the 6-digit code from the admin (the website knows the sheet link),
+    // or the sheet link and key typed in by hand.
+    const conn = store.sheetConnection();
+    nav.replace(!conn.url ? 'connect' : conn.key ? 'who' : 'join');
     return;
   }
   if (loggedIn && BEFORE_LOGIN.indexOf(route.name) >= 0) {
@@ -245,7 +247,7 @@ async function boot() {
     const r = nav.currentRoute().name;
     const loggedIn = !!store.getSession();
     if (!store.isAdmin()) clearPrices(); // prices are never left in memory for the next login
-    if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset('who');
+    if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset(store.sheetConnection().key ? 'who' : 'join');
     else if (loggedIn && r === 'home') render();
     else if (PRODUCTION_ONLY.indexOf(r) >= 0 && store.role() === 'sales') nav.reset('home');
     else if (SALES_ONLY.indexOf(r) >= 0 && store.role() === 'worker') nav.reset('home');
@@ -260,7 +262,7 @@ async function boot() {
   registerOffline();
 }
 
-// An invite link from the admin: ?s=<sheet link>&k=<join code>&i=<invite code>.
+// An invite link from the admin: ?s=<sheet link>&i=<invite code> (older links also carry &k=<key>).
 // It fills in the connection and opens the invite, then leaves the address bar
 // clean so the codes are not kept in the browser's history.
 function takeInviteLink() {
@@ -268,7 +270,7 @@ function takeInviteLink() {
   if (!q.has('i')) return '';
   const url = q.get('s') || '';
   const key = q.get('k') || '';
-  if (url && key && !store.getSession()) store.updateSettings({ sheetUrl: url, sheetKey: key });
+  if (url && !store.getSession()) store.updateSettings(key ? { sheetUrl: url, sheetKey: key } : { sheetUrl: url });
   history.replaceState(null, '', location.pathname);
   if (store.getSession()) return '';
   useInviteCode(q.get('i'));

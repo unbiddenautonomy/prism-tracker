@@ -53,8 +53,7 @@ Phones pick up the new version the next time they open the app with internet. If
 
 1. In the Sheet, use the **Prism** menu → **Make an admin invite code**. Write down the 6 digits. (Running **Set up / repair this sheet** also shows one, until the admin has a PIN.)
 2. On the admin phone, open the website link. On an iPhone use **Safari** → **Share** → **Add to Home Screen**; on Android use **Chrome** → **⋮** → **Install app**. Open Prism **from the new icon**.
-3. On **Connect this phone**, the **Sheet link** is already filled in. Paste the **Secret key** from the Sheet's **Settings** tab (the long one, not the 6-digit invite code) → **Connect**. This is the only time anyone types the key.
-4. Tap **I have an invite code**, type the 6 digits, then choose a **6-digit PIN** and type it again.
+3. Prism opens on **Invite code**. Type the 6 digits, then choose a **6-digit PIN** and type it again. Nobody ever types the long secret key: the Sheet sends it to the phone once the code is right.
 
 You are now logged in as admin. The admin screens ask for this PIN again after 30 minutes without use.
 
@@ -62,12 +61,16 @@ An old **Prism Admin** icon (from before 0.4.0) still opens for now and also ask
 
 ---
 
-## C. Worker phones (nothing to type but a PIN)
+## C. Every other phone (a 6-digit code and a PIN, nothing else)
 
-1. On the admin phone: **People** → tap the person (or **Add a person**) → **Make invite code** → **Send on WhatsApp**.
-2. On the worker's phone: tap the link in WhatsApp. It opens Prism with the sheet link and the key already filled in.
-3. The worker chooses a **4-digit PIN** and types it again. Done.
-4. To put it on the home screen: in **Chrome**, **⋮** → **Install app** (or **Add to Home screen**). Open Prism from the icon; it logs in the same way the first time.
+1. On the admin phone: **People** → tap the person (or **Add a person**) → **Make invite code** → **Share** (WhatsApp). The message has the code, the website link and the steps.
+2. On the new phone, **install the app first**: iPhone, open the link in **Safari** → **Share** → **Add to Home Screen**; Android, open it in **Chrome** → **⋮** → **Install app**.
+3. Open Prism **from the new icon**. It asks for the **Invite code**: type the 6 digits.
+4. Choose a PIN and type it again (4 digits for workers, 6 for admins). Done.
+
+Type the code inside the installed app, not in Safari: on an iPhone the home-screen app keeps its own storage, so a setup done in Safari does not carry over. On Android, tapping the link in the message also works.
+
+The same steps set up a second phone for the admin: make a **Code for a new phone** for yourself, then type your current PIN on the new phone.
 
 An invite works **once**, for **48 hours**. A new phone: **Code for a new phone** (they type the PIN they already have). A forgotten PIN: **Forgot PIN: reset code** (they choose a new one).
 
@@ -97,7 +100,7 @@ Removing a product only stops workers seeing it — everything already recorded 
 ## Safety
 
 - **What's on the website:** only the app's screens, the raw material codes and the Sheet link. No recipes, no names, no PINs, no secret key. Without the key, someone who finds the link sees an empty app that can't send or read anything. The website also asks search engines to stay away, so the link has to be shared to be found.
-- **Secret key (join code):** every phone needs it even to see the login screen, so strangers can't try PINs. Invite links carry it, so keep invite messages private.
+- **Secret key:** every request needs it except using an invite code, so strangers can't try PINs. Nobody types it: a correct 6-digit code makes the Sheet send it to that phone. Codes work once, for 48 hours, and 10 wrong codes an hour across all phones pauses invites.
   - **If it leaks:** change **Secret key** in the Sheet's **Settings** tab. Every phone then needs a new invite link.
 - **Logins:** the Sheet checks every request. A worker's phone cannot add stock, change recipes or alert levels, see reports, or change someone else's entries, whatever is done to the phone.
 - **PINs:** each person chooses their own; the Sheet keeps only a scrambled copy. Five wrong PINs lock that person for 15 minutes (the admin can clear **Locked until** in the **Users** tab).

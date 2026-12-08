@@ -447,6 +447,12 @@ def save_sale(db, e, old, u):
 
 
 def handle_mock(req):
+    if req.get("action") in ("checkInvite", "join"):  # a 6-digit code is enough; join sends the key back
+        with LOCK:
+            db = load_db()
+            out = handle_people(db, req.get("action"), req, None)
+            save_db(db)
+        return dict(out, key=TEST_KEY) if out.get("ok") and req.get("action") == "join" else out
     if req.get("key") != TEST_KEY:
         return {"ok": False, "error": "bad-key"}
     action = req.get("action")

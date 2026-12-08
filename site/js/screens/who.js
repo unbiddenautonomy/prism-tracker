@@ -59,10 +59,11 @@ export function connectScreen() {
       result.className = 'test-result is-bad';
       return;
     }
-    // A 6-digit number is the invite code typed in the wrong box.
+    // A 6-digit number is an invite code: that is all a phone needs.
     if (/^\d{6}$/.test(key)) {
-      result.textContent = t('connectKeyIsInvite');
-      result.className = 'test-result is-bad';
+      store.updateSettings({ sheetUrl: url });
+      useInviteCode(key);
+      nav.go('join');
       return;
     }
     store.updateSettings({ sheetUrl: url, sheetKey: key });
@@ -94,7 +95,7 @@ export function connectScreen() {
       h('label', { class: 'field' }, h('span', { class: 'label' }, t('joinCode')), keyInput),
       result,
       h('div', { class: 'stack' }, buttons),
-      h('p', { class: 'hint' }, t('connectInviteHint')),
+      h('button', { class: 'btn-link', onclick: () => { if (urlInput.value.trim()) store.updateSettings({ sheetUrl: urlInput.value.trim() }); nav.go('join'); } }, t('haveInvite')),
     ],
   };
 }
@@ -262,6 +263,8 @@ export function joinScreen(args) {
     } catch (err) {
       if (err.message === 'bad-invite') return t('inviteBad');
       if (err.message === 'too-many-tries') return t('inviteWait');
+      // Only a Sheet still on an older script asks for the key here.
+      if (err.message === 'bad-key') return t('loginErrOldSheet');
       return problem(err);
     }
     nav.go('join/pin');
@@ -280,8 +283,13 @@ export function joinScreen(args) {
   return {
     flow: t('inviteFlow'),
     tone: 'slate',
+    back: !!store.sheetConnection().key,
     heading: t('inviteTitle'),
     sub: t('inviteHelp'),
-    body: [pad.dots, pad.msg, pad.pad, syncBadge()],
+    body: [
+      pad.dots, pad.msg, pad.pad,
+      h('button', { class: 'btn-link', onclick: () => nav.go('connect') }, t('useKeyInstead')),
+      syncBadge(),
+    ],
   };
 }
