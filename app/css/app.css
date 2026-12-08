@@ -435,6 +435,12 @@ svg.ic { flex: none; display: block; }
 .report-nav .icon-btn { width: 48px; height: 48px; padding: 0; }
 .report-nav .icon-btn:disabled { opacity: 0.3; }
 .report-date { text-align: center; font-weight: 600; font-size: 0.9375rem; }
+.report-mode .seg-btn { min-height: 46px; }
+.cols { display: flex; align-items: stretch; gap: 2px; height: 120px; }
+.col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.col-bar { width: 100%; max-width: 22px; border-radius: 3px 3px 1px 1px; background: var(--c); }
+.col small { height: 1.2em; font-size: 0.625rem; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: visible; }
+.col.is-future small { opacity: 0.5; }
 .report-source { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 0.8125rem; color: var(--text-2); }
 .report-source::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
 .report-source.is-sheet::before { background: var(--emerald); box-shadow: 0 0 6px var(--emerald); }
@@ -559,6 +565,7 @@ svg.ic { flex: none; display: block; }
 :root[data-theme="light"] .bar > span,
 :root[data-theme="light"] .bar-stack > span,
 :root[data-theme="light"] .comp span,
+:root[data-theme="light"] .col-bar,
 :root[data-theme="light"] .prow-stripe { box-shadow: var(--mark-ring); }
 :root[data-theme="light"] .entry::before { box-shadow: var(--mark-ring); }
 :root[data-theme="light"] .mcard { background: linear-gradient(180deg, color-mix(in srgb, var(--c) 14%, white), #FFFFFF); }

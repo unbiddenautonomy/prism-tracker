@@ -4,7 +4,7 @@
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.4.0';
+const PRISM_VERSION = '0.4.1';
 
 const TAB = {
   materials: 'Materials',
@@ -1239,6 +1239,7 @@ function doPost(e) {
 function runAction_(a, req, who) {
   if (a === 'sync') return handleSync_(req, who);
   if (a === 'logout') return withLock_(() => logout_(who));
+  if (a === 'report' && (req.period === 'month' || req.period === 'year')) return periodReport_(req);
   if (a === 'report') {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day)) ? String(req.day) : todayText_();
     const all = readAllEntries_();
@@ -1266,6 +1267,19 @@ function runAction_(a, req, who) {
   if (a === 'makeInvite') return withLock_(() => makeInvite_(req));
   if (a === 'revokePhone') return withLock_(() => revokePhone_(req, who));
   return { ok: false, error: 'unknown-action' };
+}
+
+// Month or year report (admin only: 'report' is in ADMIN_ACTIONS, checked in doPost).
+// The totals are worked out here, so a year of entries never travels to the phone.
+function periodReport_(req) {
+  const period = req.period;
+  const today = todayText_();
+  const key = isPeriodKey(period, req.periodKey) ? String(req.periodKey) : period === 'year' ? today.slice(0, 4) : today.slice(0, 7);
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const report = buildPeriodReport({ entries: all, config, period, key, today, source: 'sheet' });
+  report.stock = report.started ? stockFor_(all, config, report.to) : null;
+  return { ok: true, period, periodKey: key, report, config, today };
 }
 
 function handleSync_(req, who) {

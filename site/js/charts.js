@@ -107,3 +107,30 @@ export function composition(parts) {
   });
   return wrap;
 }
+
+// Column chart for the month and year reports: one column per day or month.
+// labels: short text under some columns ('' for none). Columns after `upTo` are
+// still to come and drawn faint. opts: { color, label }
+export function columns(values, labels, opts) {
+  const o = opts || {};
+  const max = Math.max(1, ...values);
+  const upTo = o.upTo == null ? values.length : o.upTo;
+  const wrap = document.createElement('div');
+  wrap.className = 'cols';
+  wrap.setAttribute('role', 'img');
+  if (o.label) wrap.setAttribute('aria-label', o.label);
+  values.forEach((v, i) => {
+    const col = document.createElement('div');
+    col.className = 'col' + (i >= upTo ? ' is-future' : '');
+    col.title = (o.titles ? o.titles[i] : labels[i]) + ': ' + fmtNum(v);
+    const bar = document.createElement('span');
+    bar.className = 'col-bar';
+    bar.style.height = (v > 0 ? Math.max(3, (v / max) * 100) : 0) + '%';
+    bar.style.setProperty('--c', o.color || 'var(--text-2)');
+    const cap = document.createElement('small');
+    cap.textContent = labels[i] || '';
+    col.append(bar, cap);
+    wrap.append(col);
+  });
+  return wrap;
+}

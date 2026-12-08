@@ -1,6 +1,6 @@
 # Prism: project brief
 
-Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 8 Dec 2026 (app and Sheet script **0.4.0**).
+Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 8 Dec 2026 (app and Sheet script **0.4.1**).
 
 ## What it is
 
@@ -8,7 +8,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 - **One app, one link, a login per phone** (0.4.0). Each phone logs in once with a name and PIN and stays logged in, through app updates too. The role from the login decides the screens, and the Sheet checks the role on every request. See [LOGIN-AND-ROLES.md](LOGIN-AND-ROLES.md).
 - **Workers:** log **batches made** (raw material use is worked out from the recipe) and **waste / spills**, and change or delete their own entries the same day. Offline-first.
-- **Admin:** everything a worker can do, plus **Reports**, **raw material stock** (add/remove in kg or containers, low-stock alerts), **Recipes** and **People** (add people, WhatsApp invite links, revoke phones). Nobody can sign themselves up.
+- **Admin:** everything a worker can do, plus **Reports** (Day, Month and Year), **raw material stock** (add/remove in kg or containers, low-stock alerts), **Recipes** and **People** (add people, WhatsApp invite links, revoke phones). Nobody can sign themselves up.
 - **Google Sheet "Prism Production"** is the shared database, through an Apps Script web app. It sends a **daily email report** (after 20:00 IST), **low-stock alerts**, and a **weekly CSV backup by email** (Sundays).
 - English and Hindi, dark and light themes. Web app now, Android app later.
 
@@ -42,9 +42,9 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 ## Current state (8 Dec 2026)
 
-- **0.4.0 (logins and roles)** is on the `login-roles` branch, in a pull request. It replaces the `/` vs `/admin` split and the shared Owner PIN.
-- App and Sheet script are **0.3.1** on `main`. The review in [IMPROVEMENTS.md](IMPROVEMENTS.md) found 22 problems; **18 are fixed**, including all three high ones (entries lost with two copies open, ~20 s open on weak signal, hand edits in the Sheet not updating stock).
-- `bash tools/sheet-tests/run.sh` passes **172 checks** on `main` and **264** on `login-roles`. `Code.gs` and `site/` match their sources.
+- **0.4.1 (month and year reports)**: the Report screen has a Day / Month / Year switch. The Sheet adds up month and year totals itself and sends only the totals (a year of entries never goes to the phone). Admin only, like the daily report: the Sheet answers `admin-only` to a worker's login. A Sheet still on 0.4.0 keeps working; month and year then show this phone's entries with a note to update the script.
+- **0.4.0 (logins and roles)** is on `main`. It replaced the `/` vs `/admin` split and the shared Owner PIN. The review in [IMPROVEMENTS.md](IMPROVEMENTS.md) found 22 problems; **18 are fixed**, including all three high ones (entries lost with two copies open, ~20 s open on weak signal, hand edits in the Sheet not updating stock).
+- `bash tools/sheet-tests/run.sh` passes **275 checks**. `Code.gs` and `site/` match their sources.
 - As of the last chat (not checkable from the code): the laptop is connected, the worker phones and admin iPhone are **not**, and the real recipes haven't been entered yet.
 
 ## Design rules
