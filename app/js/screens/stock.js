@@ -10,7 +10,6 @@ import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
-import * as lock from '../lock.js';
 
 let draft = null; // { code, move: 'in'|'out', amount, unitMode, note, date }
 let lastFetch = { ok: null, err: '' };
@@ -207,10 +206,6 @@ function itemScreen(code) {
     nav.replace('stock');
     return null;
   }
-  // Adding, removing and alert levels are the owner's, not a worker's: anyone can
-  // open the /admin link, so ask for the PIN before this screen (the list stays open).
-  if (!lock.isUnlocked()) return lock.pinScreen({ flow: t('stock'), tone: 'blue', goTo: 'stock/' + encodeURIComponent(code) });
-  lock.keepUnlocked();
   if (!draft || draft.code !== code) draft = { code, move: 'in', amount: '', unitMode: -1, note: '', date: localYmd() };
   const cur = currentStock();
   const row = cur ? cur.rows.find((r) => r.code === code) : null;
@@ -271,7 +266,7 @@ function itemScreen(code) {
         reason: '',
         note: draft.note.trim(),
         date: draft.date,
-        worker: store.getSettings().worker || 'Admin',
+        worker: (store.currentUser() || {}).name || 'Admin',
         lines: [{ material: m.code, qty, unit: m.unit }],
       });
       toast(t(draft.move === 'in' ? 'stockAddedToast' : 'stockRemovedToast', { qty: qtyUnit(qty, m.unit), code: m.code }));

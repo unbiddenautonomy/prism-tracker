@@ -7,7 +7,7 @@ A simple phone app for the factory floor that records two things:
 - **Batches made**: pick a product and the number of batches. The app works out the raw materials used from the recipe.
 - **Waste / Spill**: what was lost (a raw material or a spoiled batch), how much, and why.
 
-The **Prism Admin** app also keeps **raw material stock**: the admin adds deliveries and removals, the app subtracts what batches used and what was wasted, and warns (in the app and by email) when a material falls below its alert level. It has a **Recipes** screen too, so products and the amounts one batch uses can be added, changed and removed from the phone.
+Each phone **logs in** once, and the login decides what it shows: workers record their own entries, and the **admin** also gets Reports, People, Recipes and **raw material stock**. The admin: the admin adds deliveries and removals, the app subtracts what batches used and what was wasted, and warns (in the app and by email) when a material falls below its alert level. It has a **Recipes** screen too, so products and the amounts one batch uses can be added, changed and removed from the phone.
 
 Entries are saved on the phone first, so the app works without internet. They're sent to a **Google Sheet** that acts as the shared database. Google sends you a **daily email** with today's and this month's totals from every phone. Screens are in **English and Hindi**.
 
@@ -22,10 +22,10 @@ python3 dev_server.py
 Then open **http://localhost:8080** in Chrome or Safari. Press **Ctrl+C** in Terminal to stop.
 
 - **Phone-sized view:** in Chrome, press ⌥⌘I, then click the phone icon. Or test on a real phone, below.
-- **Test syncing without Google:** in the app, go to **⚙ Settings** (PIN `1234`) → **Use the test sheet on this computer**.
+- **Test syncing without Google:** on the first screen, tap **Use the test sheet on this computer**. Then log in as either worker (PINs `1111` and `2222`) or **Admin** (PIN `123456`).
   - See what arrived at **http://localhost:8080/mock-sheet/view**.
   - That page has a button to pretend the internet is off, so you can watch entries wait on the phone and then send.
-- **Try a second "phone":** open the app in another browser, or a private window. Give it a different phone name in Settings.
+- **Try a second "phone":** open the app in another browser, or a private window, and log in as someone else. To try an invite, make one in **People** on the admin and open its link in the other window.
 
 ### Desktop shortcuts
 
@@ -79,7 +79,7 @@ Follow **[google-sheet/SETUP.md](google-sheet/SETUP.md)**. It takes about 10 min
 
 ## Put it on the phones
 
-Prism is a free website that phones save to their home screen. Workers' Android phones get **Prism**, and admins' iPhones get **Prism Admin**, which opens on Reports. There's no app store and no Android Studio.
+Prism is a free website that phones save to their home screen. Everyone gets the same **Prism** app; the login decides what each person sees. Workers are added by the admin with a WhatsApp invite link. There's no app store and no Android Studio.
 
 Follow **[WEBSITE-AND-PHONES.md](WEBSITE-AND-PHONES.md)**:
 - `python3 tools/make_website.py` builds `prism-website.zip`. It has no recipes or keys.
@@ -106,7 +106,8 @@ The app works offline after the first open, and new versions reach phones automa
 | `dev-data/` | Test data from the pretend sheet. Safe to delete. |
 | `tools/make_website.py` | Builds the website copy (`site/`, `prism-website.zip`) for Cloudflare |
 | `app/sw.js`, `app/*.webmanifest` | Offline support and the home-screen install details |
-| `app/admin.html` | The Prism Admin entry, which opens on Reports |
+| `app/admin.html` | The old Prism Admin address, now a plain copy of the app; removed in the next release |
+| `docs/LOGIN-AND-ROLES.md` | How logins, roles and invites work |
 | `docs/BRIEF.md` | One-page project brief: start here |
 | `docs/IMPROVEMENTS.md` | The review: what was fixed and what's still open |
 
@@ -115,12 +116,12 @@ The app works offline after the first open, and new versions reach phones automa
 - Every entry gets a unique ID. Sending it twice never makes a duplicate row.
 - An entry stays marked "waiting" on the phone until the Sheet confirms it.
 - **Delete and Undo** don't erase anything. The entry is marked deleted, so the Sheet hears about it too, and the Entries tab keeps an audit trail.
-- **Workers can only change entries made today on their phone.** Older fixes are done in the Sheet.
+- **The Sheet checks every request against the login.** Workers can only change their own entries from today; only the admin can add stock, change recipes or alert levels, see reports, or change older entries.
 - **What stays on each phone:** the last ~2 months of sent entries, plus anything not yet sent.
-- **Two copies of the app open at once** (Prism and Prism Admin, or two tabs) share the same saved entries instead of overwriting each other.
+- **Two copies of the app open at once** (two tabs, or the old Prism Admin icon) share the same saved entries instead of overwriting each other.
 - **Entries leave the phone even with the app shut** on Android Chrome, as soon as there is signal. iPhones send when the app is opened.
 - **The Sheet emails itself to you every Sunday** as CSV files, so the only long-term copy isn't the only copy. It needs no access to your Google Drive.
-- **Adding or removing stock, and alert levels, need the owner PIN,** even though anyone with the link can open `/admin`.
+- **Logins survive app updates.** A phone stays logged in until someone logs out, the admin revokes it, or the admin switches that person off.
 
 ## Not in this version
 

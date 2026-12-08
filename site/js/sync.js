@@ -2,13 +2,13 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.4.0';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
 const SEND_TAG = 'prism-send'; // must match app/sw.js
 
-let state = 'idle'; // idle | local | sending | ok | waiting | error
+let state = 'idle'; // idle | local | login | sending | ok | waiting | error
 let lastError = '';
 let inFlight = null;
 let runAgain = false;
@@ -30,6 +30,7 @@ export function getStatus() {
   const { url } = store.sheetConnection();
   let s = state;
   if (!url) s = 'local';
+  else if (!store.getSession()) s = 'login';
   else if (s === 'idle' || (s === 'ok' && pending)) s = pending ? 'waiting' : 'ok';
   return { state: s, pending, error: lastError };
 }
@@ -59,7 +60,15 @@ async function post(url, key, body) {
     } catch (e) {
       throw new Error(res.ok ? 'not-a-prism-sheet' : 'http-' + res.status);
     }
-    if (!data.ok) throw new Error(data.error || 'sheet-error');
+    if (data.me) store.updateSessionUser(data.me);
+    if (!data.ok) {
+      // This phone's login was revoked, or the person switched off: back to the login
+      // screen. Entries stay on the phone and go up after the next login.
+      if (data.error === 'login-needed' && body.token) store.clearSession();
+      const err = new Error(data.error || 'sheet-error');
+      err.data = data;
+      throw err;
+    }
     return data;
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('timeout');
@@ -85,26 +94,67 @@ export function syncNow(opts) {
   return inFlight;
 }
 
+// Every call after login carries this phone's token.
+function withToken(body) {
+  const ses = store.getSession();
+  return Object.assign({}, body, ses && ses.token ? { token: ses.token } : null);
+}
+
+// A phone from before 0.4.0 logs itself in as the worker it already was. Only while
+// the sheet still allows old phones; otherwise it shows the login screen.
+async function upgrade(url, key) {
+  const ses = store.getSession();
+  const s = store.getSettings();
+  try {
+    const data = await post(url, key, { action: 'upgrade', worker: ses.user.name, phoneId: store.phoneId(), phone: s.phone, appVersion: APP_VERSION });
+    store.setSession(data.token, data.me, '');
+    if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
+    return true;
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    // The sheet said no (or is too old to know the word): the person logs in instead.
+    if (msg === 'login-needed' || msg === 'unknown-action') store.clearSession();
+    throw err;
+  }
+}
+
+async function call(body) {
+  const { url, key } = store.sheetConnection();
+  if (!url) throw new Error('no-link');
+  return post(url, key, withToken(body));
+}
+
 async function run(pullConfig) {
   const { url, key } = store.sheetConnection();
   const pending = store.pendingEntries();
   if (!url) return setState('local');
-  if (!pending.length && !pullConfig) return setState('ok');
+  if (!store.getSession()) return setState('login');
+  if (!pending.length && !pullConfig && !store.getSession().legacy) return setState('ok');
   if (navigator.onLine === false) return setState('waiting');
 
   setState('sending');
+  if (store.getSession().legacy) {
+    try {
+      await upgrade(url, key);
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      if (!store.getSession()) return setState('login');
+      if (msg === 'bad-key') return setState('error', msg);
+      return setState('waiting', msg);
+    }
+  }
   const batch = pending.slice(0, BATCH_SIZE).map(store.stripLocal);
   try {
     const s = store.getSettings();
-    const data = await post(url, key, {
+    const data = await post(url, key, withToken({
       action: 'sync',
       phone: s.phone,
-      worker: s.worker || '',
       appVersion: APP_VERSION,
       entries: batch,
-    });
+    }));
     const saved = new Set(data.saved || []);
     store.markSent(batch.filter((e) => saved.has(e.id)).map((e) => ({ id: e.id, updatedAt: e.updatedAt })));
+    if (data.rejected && data.rejected.length) store.markRejected(data.rejected, batch);
     // Which Code.gs is actually deployed in the sheet, so Settings can say when
     // the script is older than the app (a forgotten "New version" on deploy).
     store.updateSettings({ lastSyncAt: new Date().toISOString(), sheetVersion: String(data.version || '') });
@@ -119,6 +169,7 @@ async function run(pullConfig) {
     const msg = String((err && err.message) || err);
     console.warn('Sync failed:', msg);
     // A wrong key or broken sheet needs a person; anything else is probably just no internet.
+    if (msg === 'login-needed') return setState('login');
     const needsPerson = msg === 'bad-key' || msg === 'not-a-prism-sheet' || msg.indexOf('sheet-columns') === 0;
     if (!failingSince) failingSince = Date.now();
     // Still not getting through after an hour, with the phone online: the link is
@@ -138,10 +189,11 @@ async function updateOutbox() {
   if (!box) return;
   try {
     const { url, key } = store.sheetConnection();
+    const ses = store.getSession();
     const waiting = store.pendingEntries().slice(0, BATCH_SIZE).map(store.stripLocal);
-    if (!url || !waiting.length) return box.clear();
+    if (!url || !ses || !waiting.length) return box.clear();
     const s = store.getSettings();
-    await box.save({ url, key, phone: s.phone, worker: s.worker || '', appVersion: APP_VERSION, entries: waiting });
+    await box.save({ url, key, token: ses.token, phone: s.phone, appVersion: APP_VERSION, entries: waiting });
     const reg = navigator.serviceWorker && (await navigator.serviceWorker.ready);
     if (reg && reg.sync) await reg.sync.register(SEND_TAG);
   } catch (err) {
@@ -190,9 +242,7 @@ export async function testConnection() {
 
 // Stock left of every raw material (admin), computed by the sheet from all entries.
 export async function fetchStock() {
-  const { url, key } = store.sheetConnection();
-  if (!url) throw new Error('no-link');
-  const data = await post(url, key, { action: 'stock' });
+  const data = await call({ action: 'stock' });
   store.setStockCache(data.stock || [], data.today || '');
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
@@ -200,9 +250,7 @@ export async function fetchStock() {
 
 // Saves a raw material's low stock alert level in the sheet ('' = no alert).
 export async function setLowStock(material, value) {
-  const { url, key } = store.sheetConnection();
-  if (!url) throw new Error('no-link');
-  const data = await post(url, key, { action: 'setLowStock', material, value });
+  const data = await call({ action: 'setLowStock', material, value });
   if (data.stock) store.setStockCache(data.stock, data.today || '');
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
@@ -210,25 +258,101 @@ export async function setLowStock(material, value) {
 
 // Adds or changes a product and its recipe in the sheet (admin).
 export async function saveProduct(product) {
-  const { url, key } = store.sheetConnection();
-  if (!url) throw new Error('no-link');
-  const data = await post(url, key, Object.assign({ action: 'saveProduct' }, product));
+  const data = await call(Object.assign({ action: 'saveProduct' }, product));
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
 }
 
 // Removes a product from the sheet. Entries already recorded keep their amounts.
 export async function deleteProduct(name) {
-  const { url, key } = store.sheetConnection();
-  if (!url) throw new Error('no-link');
-  const data = await post(url, key, { action: 'deleteProduct', name });
+  const data = await call({ action: 'deleteProduct', name });
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
 }
 
 // Month's entries from every phone, for the Report screen.
 export async function fetchReport(day) {
-  const { url, key } = store.sheetConnection();
-  if (!url) throw new Error('no-link');
-  return post(url, key, { action: 'report', day });
+  return call({ action: 'report', day });
+}
+
+// ---- Logging in ----
+
+// Before login: the names to tap. Needs the sheet link and the join code.
+export async function hello() {
+  return call({ action: 'hello' });
+}
+
+async function startSession(data, pin) {
+  const pinCheck = data.me.role === 'admin' ? await pinCheckOf(pin) : '';
+  store.setSession(data.token, data.me, pinCheck);
+  store.updateSettings({ lastSyncAt: new Date().toISOString(), sheetVersion: String(data.version || '') });
+  if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
+  syncNow({ pullConfig: true });
+  return data;
+}
+
+export async function login(userId, pin) {
+  const s = store.getSettings();
+  const data = await call({ action: 'login', user: userId, pin, phoneId: store.phoneId(), phone: s.phone, appVersion: APP_VERSION });
+  return startSession(data, pin);
+}
+
+// An invite: first ask whose it is, then use it with the PIN they chose.
+export async function checkInvite(code) {
+  return call({ action: 'checkInvite', code });
+}
+
+export async function join(code, pin) {
+  const s = store.getSettings();
+  const data = await call({ action: 'join', code, pin, phoneId: store.phoneId(), phone: s.phone, appVersion: APP_VERSION });
+  return startSession(data, pin);
+}
+
+// Sends what is waiting first. Refused ('unsent') while entries can't get through,
+// because the next person to log in would send them under their own login.
+export async function logout() {
+  if (store.pendingEntries().length) await syncNow();
+  const left = store.pendingEntries().length;
+  if (left) {
+    const err = new Error('unsent');
+    err.count = left;
+    throw err;
+  }
+  try {
+    await call({ action: 'logout' });
+  } catch (e) {
+    // No signal: the phone forgets the token anyway; the admin can revoke the row.
+  }
+  store.clearSession();
+  setState('login');
+}
+
+// The admin's own PIN, kept only as a scramble so the admin screens can ask
+// for it again without signal. '' where the browser can't scramble.
+export async function pinCheckOf(pin) {
+  try {
+    const bytes = new TextEncoder().encode(store.phoneId() + '|' + pin);
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) {
+    return '';
+  }
+}
+
+// ---- The admin's People screen ----
+
+export async function listPeople() {
+  return call({ action: 'listPeople' });
+}
+
+export async function savePerson(person) {
+  return call(Object.assign({ action: 'savePerson' }, person));
+}
+
+export async function makeInvite(id) {
+  return call({ action: 'makeInvite', id });
+}
+
+export async function revokePhone(phoneIdToRevoke) {
+  return call({ action: 'revokePhone', phoneId: phoneIdToRevoke });
 }

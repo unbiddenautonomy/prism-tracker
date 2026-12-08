@@ -6,7 +6,7 @@
 (function () {
   var DB_NAME = 'prism';
   var STORE = 'outbox';
-  var WAITING = 'waiting'; // { url, key, phone, worker, appVersion, entries: [...] }
+  var WAITING = 'waiting'; // { url, key, token, phone, appVersion, entries: [...] }
   var SENT = 'sent'; // [{ id, updatedAt }] the worker got through while the app was shut
 
   function open() {

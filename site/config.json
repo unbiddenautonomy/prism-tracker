@@ -1,7 +1,6 @@
 {
-  "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive all three from the Google Sheet once the key is entered in Settings.",
+  "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive them from the Google Sheet after logging in.",
   "appName": "Prism",
-  "ownerPin": "1234",
   "sheet": {
     "url": "",
     "key": ""

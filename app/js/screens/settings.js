@@ -1,6 +1,7 @@
-// Owner/supervisor settings behind a PIN.
+// Settings. Everyone: language and logging out. The admin also gets the sheet
+// connection, the phone's name, recipes and the data kept on this phone.
 import { h, toast, confirmDialog, syncBadge } from '../ui.js';
-import { t, getLang } from '../i18n.js';
+import { t, getLang, nameOf } from '../i18n.js';
 import { localYmd, shortDate, localHm } from '../recipes.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
@@ -19,9 +20,61 @@ function when(iso) {
 }
 
 export function settingsScreen() {
-  if (!lock.isUnlocked()) return lock.pinScreen({ flow: t('settings'), goTo: 'settings' });
+  if (!store.isAdmin()) return workerSettings();
+  if (!lock.isUnlocked()) return lock.recheckScreen('settings', (path) => nav.replace(path));
   lock.keepUnlocked();
   return settingsBody();
+}
+
+async function logOut() {
+  const ok = await confirmDialog({
+    title: t('logoutTitle'),
+    message: t('logoutConfirm', { name: nameOf(store.currentUser()) }),
+    yes: t('logout'),
+    no: t('cancel'),
+  });
+  if (!ok) return;
+  try {
+    await sync.logout();
+    lock.lock();
+  } catch (err) {
+    if (err && err.message === 'unsent') toast(t('logoutUnsent', { n: err.count }), 'error', 6000);
+    else toast(t('loginErrReach'), 'error');
+  }
+}
+
+function youSection() {
+  const me = store.currentUser() || {};
+  return section(
+    'user',
+    t('setYou'),
+    h('div', { class: 'row-between' },
+      h('span', null, t('setLoggedInAs') + ' ', h('b', null, nameOf(me))),
+      me.role === 'admin' ? h('span', { class: 'role-badge' }, t('roleAdmin')) : null),
+    h('div', { class: 'label' }, t('setLanguage')),
+    languagePicker(() => nav.replace('settings')),
+    h('button', { class: 'btn btn-danger-outline', onclick: logOut }, icon('logout', 18), t('logout'))
+  );
+}
+
+function workerSettings() {
+  const conn = store.sheetConnection();
+  return {
+    flow: t('settings'),
+    tone: 'slate',
+    heading: t('settings'),
+    body: [
+      youSection(),
+      section(
+        'cloud',
+        t('setSheet'),
+        syncBadge(),
+        h('p', { class: 'hint' }, conn.url ? t('setLastSync', { time: when(store.getSettings().lastSyncAt) }) : t('setNotConnected')),
+        conn.url ? h('button', { class: 'btn', onclick: () => sync.syncNow({ pullConfig: true }).then(() => nav.replace('settings')) }, icon('cloud', 18), t('setSyncNow')) : null
+      ),
+      h('p', { class: 'hint center' }, t('setVersion', { v: sync.APP_VERSION })),
+    ],
+  };
 }
 
 function section(iconName, title, ...kids) {
@@ -121,7 +174,6 @@ function settingsBody() {
     if (!ok) return;
     store.clearEntries();
     toast(t('setCleared'));
-    lock.lock();
     nav.goHome();
   } }, icon('trash', 18), t('setClear'));
 
@@ -130,15 +182,11 @@ function settingsBody() {
     tone: 'slate',
     heading: t('settings'),
     body: [
+      youSection(),
       section(
         'phone',
         t('setPhone'),
-        field(t('setPhoneName'), phoneInput),
-        h('div', { class: 'row-between' },
-          h('span', null, t('setWorker') + ': ', h('b', null, s.worker || '–')),
-          h('button', { class: 'btn-mini', onclick: () => nav.go('who') }, t('changeWorker'))),
-        h('div', { class: 'label' }, t('setLanguage')),
-        languagePicker(() => nav.replace('settings'))
+        field(t('setPhoneName'), phoneInput)
       ),
       section(
         'cloud',
@@ -146,7 +194,7 @@ function settingsBody() {
         syncBadge(),
         h('p', { class: 'hint' }, conn.url ? t('setLastSync', { time: when(s.lastSyncAt) }) : t('setNotConnected')),
         field(t('setSheetUrl'), urlInput),
-        field(t('setSheetKey'), keyInput),
+        field(t('joinCode'), keyInput),
         result,
         h('div', { class: 'stack' }, sheetButtons),
         sheetVersionNote(conn, s)
@@ -170,7 +218,7 @@ function settingsBody() {
       h('button', { class: 'btn', onclick: () => {
         lock.lock();
         nav.goHome();
-      } }, icon('lock', 18), t('setLock')),
+      } }, icon('lock', 18), t('setLockAdmin')),
       h('p', { class: 'hint center' }, t('setVersion', { v: sync.APP_VERSION })),
     ],
   };

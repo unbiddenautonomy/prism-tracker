@@ -9,9 +9,9 @@ Makes:
 
 Safety: every file on a website can be downloaded by anyone who has the link.
 So the website copy of config.json NEVER has the recipes, the worker names or
-the secret key, and there is no switch to put them there. Phones receive all
-three from the Google Sheet once the key is entered in Settings, and the admin
-app's Recipes screen is where products are added and changed.
+the secret key, and there is no switch to put them there. Phones receive the
+recipes from the Google Sheet after logging in, and the admin's Recipes screen
+is where products are added and changed.
 """
 import json
 import os
@@ -53,14 +53,13 @@ def main():
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     safe = {
-        "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive all three from the Google Sheet once the key is entered in Settings.",
+        "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive them from the Google Sheet after logging in.",
         "appName": cfg.get("appName", "Prism"),
-        "ownerPin": cfg.get("ownerPin", "1234"),
         "sheet": {"url": "", "key": ""},
         "categoryColors": cfg.get("categoryColors", {}),
         # Raw material codes only: they are on the phones' own screens anyway.
         "materials": cfg.get("materials", []),
-        # Never published. Products come from the Sheet, and the admin app's
+        # Never published. Products come from the Sheet, and the admin's
         # Recipes screen is where they are added and changed.
         "products": [],
         "workers": [],

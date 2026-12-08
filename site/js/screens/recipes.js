@@ -10,7 +10,6 @@ import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
-import * as lock from '../lock.js';
 
 let draft = null;
 
@@ -90,8 +89,6 @@ function editScreen() {
     nav.replace('recipes');
     return null;
   }
-  if (!lock.isUnlocked()) return lock.pinScreen({ flow: t('setRecipes'), tone: 'green', goTo: 'recipes/edit' });
-  lock.keepUnlocked();
 
   const cfg = store.getConfig();
   const isNew = !draft.original;

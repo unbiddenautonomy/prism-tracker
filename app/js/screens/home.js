@@ -1,6 +1,7 @@
-// Home: a greeting and three big actions. Numbers and charts live in Report.
+// Home: a greeting and three big actions. An admin also gets Reports, Stock,
+// Recipes and People. Numbers and charts live in Report.
 import { h, syncBadge } from '../ui.js';
-import { t, getLang } from '../i18n.js';
+import { t, getLang, nameOf } from '../i18n.js';
 import { prettyDate, localYmd } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
@@ -22,7 +23,8 @@ function action(o) {
 }
 
 export function homeScreen() {
-  const s = store.getSettings();
+  const me = store.currentUser() || { name: '' };
+  const admin = store.isAdmin();
   const n = store.todayEntries().length;
   return {
     flow: store.getConfig().appName,
@@ -35,8 +37,8 @@ export function homeScreen() {
         h('div', { class: 'avatar' }, icon('user', 22)),
         h('div', { class: 'hello-text' },
           h('div', { class: 'eyebrow' }, prettyDate(localYmd(), getLang())),
-          h('div', { class: 'hello-name' }, t('hello', { name: s.worker }))),
-        h('button', { class: 'btn-mini', onclick: () => nav.go('who') }, t('changeWorker'))
+          h('div', { class: 'hello-name' }, t('hello', { name: nameOf(me) }))),
+        admin ? h('span', { class: 'role-badge' }, t('roleAdmin')) : null
       ),
       h(
         'div',
@@ -46,12 +48,17 @@ export function homeScreen() {
         action({ color: '#3D8BFF', icon: 'list', title: t('tileLog'), sub: n ? t('todayCount', { n }) : t('tileLogSub'), badge: n, onclick: () => nav.go('log') })
       ),
       syncBadge(),
-      h(
-        'div',
-        { class: 'duo' },
-        h('button', { class: 'btn', onclick: openReport }, icon('chart', 18), t('report')),
-        h('button', { class: 'btn', onclick: () => nav.go('settings') }, icon('sliders', 18), t('settings'))
-      ),
+      admin
+        ? h(
+            'div',
+            { class: 'admin-grid' },
+            h('button', { class: 'btn', onclick: openReport }, icon('chart', 18), t('report')),
+            h('button', { class: 'btn', onclick: () => nav.go('stock') }, icon('stack', 18), t('stockTitle')),
+            h('button', { class: 'btn', onclick: () => nav.go('recipes') }, icon('flask', 18), t('setRecipes')),
+            h('button', { class: 'btn', onclick: () => nav.go('people') }, icon('users', 18), t('peopleTitle'))
+          )
+        : null,
+      h('button', { class: 'btn', onclick: () => nav.go('settings') }, icon('sliders', 18), t('settings')),
     ],
   };
 }

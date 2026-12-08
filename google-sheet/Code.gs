@@ -5,7 +5,6 @@
 // ---- Starting data for a new sheet (from app/config.json) ----
 const SEED_CONFIG = {
   "appName": "Prism",
-  "ownerPin": "1234",
   "categoryColors": {
     "Polymers & Plastics": "#0066FF",
     "Specialty Catalysts": "#00F5A0",
@@ -299,7 +298,6 @@ function normalizeConfig(raw) {
   const workers = (Array.isArray(c.workers) ? c.workers : []).map(str).filter(Boolean);
   return {
     appName: str(c.appName) || 'Prism',
-    ownerPin: str(c.ownerPin) || '1234',
     categoryColors,
     materials,
     products,
@@ -970,12 +968,13 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.3.1';
+const PRISM_VERSION = '0.4.0';
 
 const TAB = {
   materials: 'Materials',
   recipes: 'Recipes',
-  workers: 'Workers',
+  workers: 'Workers', // replaced by Users in 0.4.0; kept one release so an older script still works
+  users: 'Users',
   settings: 'Settings',
   entries: 'Entries',
   use: 'Material Use',
@@ -1006,6 +1005,10 @@ const ENTRY_COLS = [
   ['updatedAt', 'Updated'],
   ['linesJson', 'Raw material (data)'],
   ['madeBefore', 'Already made'], // spoiled batch already recorded as made: not taken off stock again
+  // 0.4.0: who the entry belongs to, who sent it and from which phone (set by the sheet from the login)
+  ['userId', 'User ID'],
+  ['sentBy', 'Sent by'],
+  ['phoneId', 'Phone ID'],
 ];
 // Everything but the two number columns is written as plain text, so a value that
 // starts with "=" is stored as the words it is and never runs as a formula.
@@ -1013,8 +1016,19 @@ const ENTRY_NUMBER_FIELDS = ['batches', 'qty'];
 const ENTRY_TEXT_FIELDS = ENTRY_COLS.map((c) => c[0]).filter((f) => ENTRY_NUMBER_FIELDS.indexOf(f) < 0);
 const USE_HEADERS = ['Date', 'Type', 'Material', 'Qty', 'Unit', 'Product', 'Reason', 'Worker', 'Phone', 'Entry ID'];
 const USE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10]; // every column but Qty
-const PHONE_HEADERS = ['Phone', 'Last sync', 'Worker', 'App version'];
-const PHONE_TEXT_COLS = [1, 2, 3, 4];
+// One row per phone. Phones on 0.4.0 and later are found by Phone ID; older ones by name.
+const PHONE_HEADERS = ['Phone', 'Last sync', 'Worker', 'App version', 'Phone ID', 'User ID', 'Role', 'Token', 'Logged in', 'Revoked'];
+const PHONE_TEXT_COLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+// People who may log in. PIN, Token and Invite code are stored scrambled (see hash_).
+const USER_HEADERS = ['User ID', 'Name', 'Name (Hindi)', 'Role', 'PIN', 'Active', 'Wrong tries', 'Locked until', 'Invite code', 'Invite expires'];
+const USER_TEXT_COLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const MAX_PIN_TRIES = 5; // then that person waits LOCK_MINUTES
+const LOCK_MINUTES = 15;
+const INVITE_HOURS = 48;
+const MAX_INVITE_FAILS = 10; // wrong invite codes per hour, from all phones together
+const PIN_LENGTH = { worker: 4, admin: 6 };
+// Actions only an admin's login may use. Everything else needs any login.
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -1027,8 +1041,8 @@ const CATEGORY_HEADERS = ['Category', 'Color'];
 const SETTING_ROWS = [
   ['Report email', '', 'Who gets the daily email. Separate several addresses with commas. Empty = the owner of this sheet.'],
   ['Report hour', 20, 'Hour to send the daily email, 0 to 23 (20 = 8 pm). Uses this sheet\'s time zone (File > Settings).'],
-  ['Secret key', '', 'Phones must send this key. Put it in the app (config.json or the phone\'s Settings screen).'],
-  ['Owner PIN', '', 'PIN that opens Settings on the phones.'],
+  ['Secret key', '', 'The join code. Every phone sends it; without it a phone cannot even reach the login screen. Each person then logs in with their own PIN (Users tab).'],
+  ['Old phones allowed until', '', 'Until this date, phones still on an app older than 0.4.0 may send batches and waste without logging in. Clear it once every phone shows 0.4.0 in the Phones tab.'],
   ['App name', '', 'Shown in the app and the email.'],
   ['Last report sent', '', 'Filled in automatically. Clear it to send today\'s email again.'],
   ['Last backup', '', 'Filled in automatically when the weekly backup email is sent.'],
@@ -1109,6 +1123,16 @@ function addEntryHeaders_(sh) {
   }
 }
 
+// Fills in column headings added in later versions, at the end of an older tab.
+function addMissingHeaders_(sh, headers) {
+  if (!sh || sh.getLastRow() < 1) return;
+  const heads = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+  for (let i = 0; i < headers.length; i++) {
+    if (str_(heads[i])) continue;
+    sh.getRange(1, i + 1).setValue(headers[i]).setFontWeight('bold').setBackground('#e2e8f0');
+  }
+}
+
 function colOf_(field) {
   for (let i = 0; i < ENTRY_COLS.length; i++) if (ENTRY_COLS[i][0] === field) return i + 1;
   throw new Error('unknown column ' + field);
@@ -1143,7 +1167,7 @@ function readSettings_() {
     email: str_(map['Report email']),
     hour,
     key: str_(map['Secret key']),
-    pin: str_(map['Owner PIN']) || '1234',
+    oldPhonesUntil: str_(map['Old phones allowed until']),
     appName: str_(map['App name']) || 'Prism',
     lastSent: str_(map['Last report sent']),
     lastBackup: str_(map['Last backup']),
@@ -1250,9 +1274,12 @@ function readConfig_() {
     }
   }
 
-  const workers = [];
+  // Names of the active workers, for the reports. Logins come from readUsers_.
+  let workers = [];
   const wSh = ss.getSheetByName(TAB.workers);
-  if (wSh && wSh.getLastRow() > 1) {
+  if (ss.getSheetByName(TAB.users)) {
+    workers = readUsers_().filter((u) => u.active && u.role === 'worker').map((u) => u.name);
+  } else if (wSh && wSh.getLastRow() > 1) {
     wSh.getRange(2, 1, wSh.getLastRow() - 1, 1).getValues().forEach((r) => {
       const n = str_(r[0]);
       if (n) workers.push(n);
@@ -1269,7 +1296,7 @@ function readConfig_() {
       else if (color) warnings.push('Categories "' + name + '": color "' + color + '" should look like #00F5A0.');
     });
   }
-  return { appName: s.appName, ownerPin: s.pin, categoryColors, materials, products, workers, warnings };
+  return { appName: s.appName, categoryColors, materials, products, workers, warnings };
 }
 
 // ---------------- entries ----------------
@@ -1314,6 +1341,7 @@ function cleanEntry_(raw) {
     note: s(raw.note, 300),
     worker: s(raw.worker, 60),
     phone: s(raw.phone, 60),
+    userId: s(raw.userId, 20),
     status: raw.status === 'deleted' ? 'deleted' : 'ok',
     createdAt: s(raw.createdAt, 30),
     updatedAt: s(raw.updatedAt, 30),
@@ -1379,6 +1407,9 @@ function entryToRow_(e) {
     updatedAt: e.updatedAt,
     linesJson: linesToJson_(e),
     madeBefore: e.madeBefore ? 'Yes' : '',
+    userId: e.userId,
+    sentBy: e.sentBy,
+    phoneId: e.phoneId,
   };
   return ENTRY_COLS.map((c) => (v[c[0]] == null ? '' : v[c[0]]));
 }
@@ -1409,6 +1440,7 @@ function rowToEntry_(r) {
     note: str_(get('note')),
     worker: str_(get('worker')),
     phone: str_(get('phone')),
+    userId: str_(get('userId')),
     status: String(get('status')).toUpperCase() === 'DELETED' ? 'deleted' : 'ok',
     lines,
   };
@@ -1421,7 +1453,53 @@ function useRowsFor_(e) {
   return e.lines.map((l) => [e.date, type, l.material, l.qty, l.unit, e.product, reason, e.worker, e.phone, e.id]);
 }
 
-function upsertEntries_(rawEntries) {
+// Why the sheet refuses one entry ('' = it may be saved).
+//   who = { user, phone } from the login, or null for a phone older than 0.4.0.
+//   found = what the sheet already holds for this Entry ID, or null.
+function refuseEntry_(e, found, who, today) {
+  if (!who) {
+    // Old phones may only add and fix their own batches and waste, for a short while.
+    if (e.type === 'stock' || (found && (found.type === 'stock' || found.userId))) return 'login-needed';
+    return '';
+  }
+  if (who.user.role === 'admin') return '';
+  if (e.type === 'stock' || (found && found.type === 'stock')) return 'admin-only';
+  if (!found) return '';
+  const mine = found.userId ? found.userId === who.user.id : found.worker === who.user.name;
+  if (!mine) return 'not-yours';
+  // A worker may change or delete what they recorded today; older ones only the admin.
+  if (found.date !== today && createdDay_(found.createdAt) !== today) return 'too-old';
+  return '';
+}
+
+function createdDay_(iso) {
+  const d = new Date(String(iso || ''));
+  return isNaN(d.getTime()) ? '' : Utilities.formatDate(d, tz_(), 'yyyy-MM-dd');
+}
+
+// The sheet, not the phone, says whose entry it is.
+function stampEntry_(e, found, who, users) {
+  if (!who) {
+    e.userId = '';
+    e.sentBy = '';
+    e.phoneId = '';
+    return;
+  }
+  if (who.user.role === 'admin') {
+    // An admin can send entries left on a worker's phone: they keep that worker's name.
+    const ownerId = e.userId || (found && found.userId);
+    const owner = ownerId ? users.filter((u) => u.id === ownerId)[0] : users.filter((u) => u.name === e.worker)[0];
+    e.userId = owner ? owner.id : who.user.id;
+    e.worker = owner ? owner.name : e.worker || who.user.name;
+  } else {
+    e.userId = who.user.id;
+    e.worker = who.user.name;
+  }
+  e.sentBy = who.user.name;
+  e.phoneId = who.phone.phoneId;
+}
+
+function upsertEntries_(rawEntries, who) {
   const ss = getSS_();
   const sh = ss.getSheetByName(TAB.entries);
   const useSh = ss.getSheetByName(TAB.use);
@@ -1436,29 +1514,54 @@ function upsertEntries_(rawEntries) {
     if (e && (!incoming[e.id] || incoming[e.id].updatedAt <= e.updatedAt)) incoming[e.id] = e;
   });
 
-  const idCol = colOf_('id');
-  const updCol = colOf_('updatedAt');
   const last = sh.getLastRow();
   const existing = {};
   if (last >= 2) {
-    const ids = sh.getRange(2, idCol, last - 1, 1).getValues();
-    const upds = sh.getRange(2, updCol, last - 1, 1).getValues();
+    const col = (f) => sh.getRange(2, colOf_(f), last - 1, 1).getValues();
+    const ids = col('id');
+    const upds = col('updatedAt');
+    const types = col('type');
+    const owners = col('userId');
+    const names = col('worker');
+    const dates = col('date');
+    const made = col('createdAt');
     for (let i = 0; i < ids.length; i++) {
       const id = String(ids[i][0]);
-      if (id) existing[id] = { row: i + 2, updatedAt: String(upds[i][0]) };
+      if (!id) continue;
+      existing[id] = {
+        row: i + 2,
+        updatedAt: String(upds[i][0]),
+        type: String(types[i][0]).toLowerCase().indexOf('stock') === 0 ? 'stock' : 'other',
+        userId: str_(owners[i][0]),
+        worker: str_(names[i][0]),
+        date: str_(dates[i][0]),
+        createdAt: str_(made[i][0]),
+      };
     }
   }
 
+  const users = who ? readUsers_() : [];
+  const today = todayText_();
   const textCols = ENTRY_TEXT_FIELDS.map(colOf_);
   const saved = [];
+  const rejected = [];
   const toAppend = [];
   const replacedIds = {};
   let useRows = [];
   Object.keys(incoming).forEach((id) => {
     const e = incoming[id];
     const found = existing[id];
+    if (found && found.updatedAt && found.updatedAt >= e.updatedAt) {
+      saved.push(id); // already have this or newer
+      return;
+    }
+    const why = refuseEntry_(e, found, who, today);
+    if (why) {
+      rejected.push({ id, error: why });
+      return;
+    }
     saved.push(id);
-    if (found && found.updatedAt && found.updatedAt >= e.updatedAt) return; // already have this or newer
+    stampEntry_(e, found, who, users);
     const row = entryToRow_(e);
     if (found) {
       writeRows_(sh, found.row, [row], textCols);
@@ -1478,7 +1581,7 @@ function upsertEntries_(rawEntries) {
     }
   }
   writeRows_(useSh, useSh.getLastRow() + 1, useRows, USE_TEXT_COLS);
-  return saved;
+  return { saved, rejected };
 }
 
 function readAllEntries_() {
@@ -1676,35 +1779,383 @@ function deleteProduct_(req) {
   return { ok: true, config: readConfig_() };
 }
 
-function touchPhone_(phone, worker, version) {
+// ---------------- phones ----------------
+
+function phonesSheet_() {
   const sh = getSS_().getSheetByName(TAB.phones);
-  const row = [String(phone).slice(0, 60), nowText_(), String(worker || '').slice(0, 60), String(version || '').slice(0, 20)];
-  const last = sh.getLastRow();
-  if (last >= 2) {
-    const names = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (let i = 0; i < names.length; i++) {
-      if (String(names[i][0]) === row[0]) {
-        writeRows_(sh, i + 2, [row], PHONE_TEXT_COLS);
-        return;
-      }
-    }
-  }
-  writeRows_(sh, last + 1, [row], PHONE_TEXT_COLS);
+  addMissingHeaders_(sh, PHONE_HEADERS);
+  return sh;
 }
 
-function readPhones_() {
-  const sh = getSS_().getSheetByName(TAB.phones);
-  if (!sh || sh.getLastRow() < 2) return [];
+function readPhoneRows_() {
+  const sh = phonesSheet_();
+  if (sh.getLastRow() < 2) return [];
   return sh
     .getRange(2, 1, sh.getLastRow() - 1, PHONE_HEADERS.length)
     .getValues()
-    .filter((r) => str_(r[0]))
-    .map((r) => ({
+    .map((r, i) => ({
+      row: i + 2,
       phone: str_(r[0]),
       lastSync: Object.prototype.toString.call(r[1]) === '[object Date]' ? Utilities.formatDate(r[1], tz_(), 'yyyy-MM-dd HH:mm') : str_(r[1]),
       worker: str_(r[2]),
       appVersion: str_(r[3]),
-    }));
+      phoneId: str_(r[4]),
+      userId: str_(r[5]),
+      role: str_(r[6]),
+      token: str_(r[7]),
+      loggedIn: str_(r[8]),
+      revoked: /^y/i.test(str_(r[9])),
+    }))
+    .filter((p) => p.phone || p.phoneId);
+}
+
+function writePhoneRow_(p) {
+  const sh = phonesSheet_();
+  const row = [p.phone, p.lastSync, p.worker, p.appVersion, p.phoneId, p.userId, p.role, p.token, p.loggedIn, p.revoked ? 'Yes' : ''].map((v) => String(v == null ? '' : v).slice(0, 80));
+  writeRows_(sh, p.row || sh.getLastRow() + 1, [row], PHONE_TEXT_COLS);
+}
+
+// A phone older than 0.4.0: found by its name, as before.
+function touchPhone_(phone, worker, version) {
+  const name = String(phone).slice(0, 60);
+  const p = readPhoneRows_().filter((x) => !x.phoneId && x.phone === name)[0] || { phone: name };
+  p.lastSync = nowText_();
+  p.worker = String(worker || '').slice(0, 60);
+  p.appVersion = String(version || '').slice(0, 20);
+  writePhoneRow_(p);
+}
+
+// For the report's "last sync per phone". Revoked and logged-out phones are left out.
+function readPhones_() {
+  return readPhoneRows_()
+    .filter((p) => !p.revoked && (!p.phoneId || p.token))
+    .map((p) => ({ phone: p.phone, lastSync: p.lastSync, worker: p.worker, appVersion: p.appVersion }));
+}
+
+// ---------------- people and logins ----------------
+// Nobody signs themselves up. The admin adds a person and gives them a one-time
+// invite code; on their own phone they type it and choose their PIN. After that
+// the phone holds a long random token, and the sheet keeps only a scrambled copy.
+
+// The scrambling secret lives in the script's own properties, not in the sheet,
+// so someone who can only read the sheet cannot work PINs, tokens or codes out.
+function secret_() {
+  const props = PropertiesService.getScriptProperties();
+  let v = props.getProperty('PRISM_SECRET');
+  if (!v) {
+    v = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+    props.setProperty('PRISM_SECRET', v);
+  }
+  return v;
+}
+
+function hash_(text) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, secret_() + '|' + text, Utilities.Charset.UTF_8);
+  return bytes.map((b) => ('0' + ((b + 256) % 256).toString(16)).slice(-2)).join('');
+}
+
+function pinHash_(userId, pin) {
+  return hash_('pin|' + userId + '|' + pin);
+}
+
+function newToken_() {
+  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+}
+
+function newInviteCode_() {
+  const n = parseInt(Utilities.getUuid().replace(/-/g, '').slice(0, 12), 16) % 1000000;
+  return ('00000' + n).slice(-6);
+}
+
+function usersSheet_() {
+  const ss = getSS_();
+  return ss.getSheetByName(TAB.users) || ensureSheet_(ss, TAB.users, USER_HEADERS);
+}
+
+function readUsers_() {
+  const sh = usersSheet_();
+  if (sh.getLastRow() < 2) return [];
+  return sh
+    .getRange(2, 1, sh.getLastRow() - 1, USER_HEADERS.length)
+    .getValues()
+    .map((r, i) => ({
+      row: i + 2,
+      id: str_(r[0]),
+      name: str_(r[1]),
+      name_hi: str_(r[2]),
+      role: /^admin/i.test(str_(r[3])) ? 'admin' : 'worker',
+      pin: str_(r[4]),
+      active: !/^n/i.test(str_(r[5])),
+      tries: Number(r[6]) || 0,
+      lockedUntil: str_(r[7]),
+      invite: str_(r[8]),
+      inviteExpires: str_(r[9]),
+    }))
+    .filter((u) => u.id && u.name);
+}
+
+function writeUser_(u) {
+  const sh = usersSheet_();
+  const row = [u.id, u.name, u.name_hi, u.role, u.pin, u.active ? 'Yes' : 'No', u.tries ? String(u.tries) : '', u.lockedUntil, u.invite, u.inviteExpires].map((v) =>
+    String(v == null ? '' : v).slice(0, 80)
+  );
+  writeRows_(sh, u.row || sh.getLastRow() + 1, [row], USER_TEXT_COLS);
+}
+
+function nextUserId_(users) {
+  let n = 0;
+  users.forEach((u) => {
+    const m = /^u(\d+)$/.exec(u.id);
+    if (m) n = Math.max(n, Number(m[1]));
+  });
+  return 'u' + (n + 1);
+}
+
+// What a phone is told about the person logged in on it.
+function me_(u) {
+  return { id: u.id, name: u.name, name_hi: u.name_hi, role: u.role, pinLength: PIN_LENGTH[u.role] };
+}
+
+function hasInvite_(u, now) {
+  return !!u.invite && Date.parse(u.inviteExpires) > now;
+}
+
+function isLocked_(u, now) {
+  return !!u.lockedUntil && Date.parse(u.lockedUntil) > now;
+}
+
+// The person and phone behind a token, or null (unknown, logged out, revoked, switched off).
+function session_(req) {
+  const token = String(req.token || '');
+  if (!token) return null;
+  const h = hash_('token|' + token);
+  const phone = readPhoneRows_().filter((p) => p.token === h && !p.revoked)[0];
+  if (!phone) return null;
+  const user = readUsers_().filter((u) => u.id === phone.userId && u.active)[0];
+  return user ? { user, phone } : null;
+}
+
+// Logs this phone in as u and returns the token, once. The sheet keeps only its scramble.
+function startSession_(u, req) {
+  const phoneId = String(req.phoneId || '').trim().slice(0, 64);
+  if (!/^[\w-]{8,64}$/.test(phoneId)) return { ok: false, error: 'no-phone-id' };
+  const token = newToken_();
+  const p = readPhoneRows_().filter((x) => x.phoneId === phoneId)[0] || { phoneId };
+  p.phone = String(req.phone || p.phone || 'Phone').slice(0, 60);
+  p.lastSync = nowText_();
+  p.worker = u.name;
+  p.appVersion = String(req.appVersion || '').slice(0, 20);
+  p.userId = u.id;
+  p.role = u.role;
+  p.token = hash_('token|' + token);
+  p.loggedIn = nowText_();
+  p.revoked = false;
+  writePhoneRow_(p);
+  return { ok: true, token, me: me_(u), config: readConfig_(), version: PRISM_VERSION };
+}
+
+// Before login: the app name and the names to tap. No PINs, no recipes.
+function hello_() {
+  const people = readUsers_()
+    .filter((u) => u.active && u.pin)
+    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: PIN_LENGTH[u.role] }));
+  return { ok: true, appName: readSettings_().appName, people, version: PRISM_VERSION };
+}
+
+function login_(req) {
+  const now = Date.now();
+  const u = readUsers_().filter((x) => x.id === String(req.user || '') && x.active)[0];
+  if (!u) return { ok: false, error: 'unknown-user' };
+  if (!u.pin) return { ok: false, error: 'no-pin' };
+  if (isLocked_(u, now)) return { ok: false, error: 'locked', until: u.lockedUntil };
+  if (pinHash_(u.id, String(req.pin || '')) !== u.pin) {
+    u.tries += 1;
+    let error = 'wrong-pin';
+    if (u.tries >= MAX_PIN_TRIES) {
+      u.tries = 0;
+      u.lockedUntil = new Date(now + LOCK_MINUTES * 60000).toISOString();
+      error = 'locked';
+    }
+    writeUser_(u);
+    return { ok: false, error, triesLeft: error === 'locked' ? 0 : MAX_PIN_TRIES - u.tries, until: error === 'locked' ? u.lockedUntil : '' };
+  }
+  if (u.tries || u.lockedUntil) {
+    u.tries = 0;
+    u.lockedUntil = '';
+    writeUser_(u);
+  }
+  return startSession_(u, req);
+}
+
+// Wrong invite codes are counted for all phones together, so 6 digits can't be tried one by one.
+function inviteFailsBlocked_(add) {
+  const props = PropertiesService.getScriptProperties();
+  let f;
+  try {
+    f = JSON.parse(props.getProperty('INVITE_FAILS') || '{}') || {};
+  } catch (e) {
+    f = {};
+  }
+  const now = Date.now();
+  if (!(f.since > now - 3600000)) f = { n: 0, since: now };
+  if (add) {
+    f.n += 1;
+    props.setProperty('INVITE_FAILS', JSON.stringify(f));
+  }
+  return f.n >= MAX_INVITE_FAILS;
+}
+
+function userByInvite_(code) {
+  const now = Date.now();
+  const h = hash_('invite|' + String(code || '').replace(/\D/g, ''));
+  return readUsers_().filter((u) => u.active && hasInvite_(u, now) && u.invite === h)[0] || null;
+}
+
+// Step 1 of using an invite: whose is it? Nothing is used up yet.
+function checkInvite_(req) {
+  if (inviteFailsBlocked_(false)) return { ok: false, error: 'too-many-tries' };
+  const u = userByInvite_(req.code);
+  if (!u) {
+    inviteFailsBlocked_(true);
+    return { ok: false, error: 'bad-invite' };
+  }
+  return { ok: true, person: me_(u) };
+}
+
+// Step 2: the code plus the PIN they chose. The code then stops working.
+function join_(req) {
+  if (inviteFailsBlocked_(false)) return { ok: false, error: 'too-many-tries' };
+  const u = userByInvite_(req.code);
+  if (!u) {
+    inviteFailsBlocked_(true);
+    return { ok: false, error: 'bad-invite' };
+  }
+  const pin = String(req.pin || '');
+  if (!new RegExp('^\\d{' + PIN_LENGTH[u.role] + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: PIN_LENGTH[u.role] };
+  u.pin = pinHash_(u.id, pin);
+  u.invite = '';
+  u.inviteExpires = '';
+  u.tries = 0;
+  u.lockedUntil = '';
+  writeUser_(u);
+  return startSession_(u, req);
+}
+
+// A phone that was already in use before 0.4.0 updates by itself: while old phones
+// are still allowed, the worker name it already had logs it in, with no PIN asked.
+// Never for an admin, and never once the old-phone date has passed.
+function upgrade_(req, s) {
+  if (!oldPhonesAllowed_(s)) return { ok: false, error: 'login-needed' };
+  const name = String(req.worker || '').trim().toLowerCase();
+  const u = readUsers_().filter((x) => x.active && x.role === 'worker' && x.name.toLowerCase() === name)[0];
+  if (!name || !u) return { ok: false, error: 'login-needed' };
+  return startSession_(u, req);
+}
+
+function logout_(who) {
+  const p = who.phone;
+  p.token = '';
+  p.loggedIn = '';
+  writePhoneRow_(p);
+  return { ok: true };
+}
+
+// ---- for the admin's People screen ----
+
+function listPeople_() {
+  const now = Date.now();
+  const users = readUsers_().map((u) => ({
+    id: u.id,
+    name: u.name,
+    name_hi: u.name_hi,
+    role: u.role,
+    active: u.active,
+    hasPin: !!u.pin,
+    invitePending: hasInvite_(u, now),
+    inviteExpires: hasInvite_(u, now) ? u.inviteExpires : '',
+    locked: isLocked_(u, now),
+  }));
+  const phones = readPhoneRows_()
+    .filter((p) => p.phoneId)
+    .map((p) => ({ phoneId: p.phoneId, phone: p.phone, userId: p.userId, lastSync: p.lastSync, appVersion: p.appVersion, loggedIn: !!p.token && !p.revoked, revoked: p.revoked }));
+  const oldPhones = readPhoneRows_()
+    .filter((p) => !p.phoneId)
+    .map((p) => ({ phone: p.phone, worker: p.worker, lastSync: p.lastSync, appVersion: p.appVersion }));
+  return { ok: true, people: users, phones, oldPhones, oldPhonesUntil: readSettings_().oldPhonesUntil };
+}
+
+function savePerson_(req, who) {
+  const users = readUsers_();
+  const id = String(req.id || '');
+  const u = id ? users.filter((x) => x.id === id)[0] : null;
+  if (id && !u) return { ok: false, error: 'unknown-user' };
+  const name = String(req.name == null ? (u ? u.name : '') : req.name).trim().slice(0, 40);
+  if (!name) return { ok: false, error: 'no-name' };
+  if (users.some((x) => x !== u && x.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: 'name-taken' };
+  const oldRole = u ? u.role : '';
+  const next = u || { id: nextUserId_(users), pin: '', tries: 0, lockedUntil: '', invite: '', inviteExpires: '', active: true, role: 'worker', name_hi: '' };
+  next.name = name;
+  if ('name_hi' in req) next.name_hi = String(req.name_hi || '').trim().slice(0, 40);
+  if ('role' in req) next.role = req.role === 'admin' ? 'admin' : 'worker';
+  if ('active' in req) next.active = req.active !== false;
+  // There must always be someone who can get in as admin.
+  const admins = users.filter((x) => x !== u && x.role === 'admin' && x.active).length + (next.role === 'admin' && next.active ? 1 : 0);
+  if (!admins) return { ok: false, error: 'last-admin' };
+  // A role change asks for a new PIN of the new length.
+  const roleChanged = !!u && oldRole !== next.role;
+  if (roleChanged) next.pin = '';
+  writeUser_(next);
+  // Switched off or made a worker: every phone they are on stops working at once.
+  if (!next.active || roleChanged) {
+    readPhoneRows_()
+      .filter((p) => p.userId === next.id && p.token)
+      .forEach((p) => {
+        if (who && p.phoneId === who.phone.phoneId) return; // the admin's own phone keeps going
+        p.token = '';
+        p.loggedIn = '';
+        writePhoneRow_(p);
+      });
+  }
+  return Object.assign(listPeople_(), { saved: next.id });
+}
+
+function makeInvite_(req) {
+  const u = readUsers_().filter((x) => x.id === String(req.id || ''))[0];
+  if (!u) return { ok: false, error: 'unknown-user' };
+  if (!u.active) return { ok: false, error: 'not-active' };
+  const code = newInviteCode_();
+  u.invite = hash_('invite|' + code);
+  u.inviteExpires = new Date(Date.now() + INVITE_HOURS * 3600000).toISOString();
+  u.tries = 0;
+  u.lockedUntil = '';
+  writeUser_(u);
+  return Object.assign(listPeople_(), { code, person: me_(u), expires: u.inviteExpires });
+}
+
+function revokePhone_(req, who) {
+  const p = readPhoneRows_().filter((x) => x.phoneId && x.phoneId === String(req.phoneId || ''))[0];
+  if (!p) return { ok: false, error: 'unknown-phone' };
+  if (p.phoneId === who.phone.phoneId) return { ok: false, error: 'own-phone' };
+  p.revoked = true;
+  p.token = '';
+  writePhoneRow_(p);
+  return listPeople_();
+}
+
+// Phones older than 0.4.0 send only the key. They may go on sending batches and
+// waste until the date in Settings, so nothing is lost while phones are updated.
+function oldPhonesAllowed_(s) {
+  return !!s.oldPhonesUntil && /^\d{4}-\d{2}-\d{2}$/.test(s.oldPhonesUntil) && todayText_() <= s.oldPhonesUntil;
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return { ok: false, error: 'busy' };
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ---------------- web app (phones call this) ----------------
@@ -1718,41 +2169,30 @@ function doPost(e) {
   try {
     const req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     const s = readSettings_();
+    // The key (join code) is needed for everything, even to see the login screen.
     if (!s.key || String(req.key || '') !== s.key) return json_({ ok: false, error: 'bad-key' });
-    if (req.action === 'ping') {
+    const a = req.action;
+    if (a === 'ping') {
       out = { ok: true, sheetName: getSS_().getName(), products: readConfig_().products.length, version: PRISM_VERSION };
-    } else if (req.action === 'sync') {
-      out = handleSync_(req);
-    } else if (req.action === 'report') {
-      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day)) ? String(req.day) : todayText_();
-      const all = readAllEntries_();
-      const config = readConfig_();
-      out = { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
-    } else if (req.action === 'stock') {
-      const config = readConfig_();
-      out = { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
-    } else if (req.action === 'setLowStock') {
-      const lock = LockService.getScriptLock();
-      if (!lock.tryLock(25000)) return json_({ ok: false, error: 'busy' });
-      try {
-        out = setLowStock_(req);
-        if (out.ok) {
-          out.stock = checkStock_().stock;
-          out.today = todayText_();
-        }
-      } finally {
-        lock.releaseLock();
-      }
-    } else if (req.action === 'saveProduct' || req.action === 'deleteProduct') {
-      const lock = LockService.getScriptLock();
-      if (!lock.tryLock(25000)) return json_({ ok: false, error: 'busy' });
-      try {
-        out = req.action === 'saveProduct' ? saveProduct_(req) : deleteProduct_(req);
-      } finally {
-        lock.releaseLock();
-      }
+    } else if (a === 'hello') {
+      out = hello_();
+    } else if (a === 'login') {
+      out = withLock_(() => login_(req));
+    } else if (a === 'checkInvite') {
+      out = withLock_(() => checkInvite_(req));
+    } else if (a === 'join') {
+      out = withLock_(() => join_(req));
+    } else if (a === 'upgrade') {
+      out = withLock_(() => upgrade_(req, s));
     } else {
-      out = { ok: false, error: 'unknown-action' };
+      const who = session_(req);
+      if (!who) {
+        if (a === 'sync' && !req.token && oldPhonesAllowed_(s)) return json_(handleSync_(req, null));
+        return json_({ ok: false, error: 'login-needed' });
+      }
+      if (ADMIN_ACTIONS.indexOf(a) >= 0 && who.user.role !== 'admin') return json_({ ok: false, error: 'admin-only', me: me_(who.user) });
+      out = runAction_(a, req, who);
+      if (out && out.ok) out.me = me_(who.user);
     }
   } catch (err) {
     out = { ok: false, error: String((err && err.message) || err) };
@@ -1760,14 +2200,55 @@ function doPost(e) {
   return json_(out);
 }
 
-function handleSync_(req) {
+function runAction_(a, req, who) {
+  if (a === 'sync') return handleSync_(req, who);
+  if (a === 'logout') return withLock_(() => logout_(who));
+  if (a === 'report') {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day)) ? String(req.day) : todayText_();
+    const all = readAllEntries_();
+    const config = readConfig_();
+    return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
+  }
+  if (a === 'stock') {
+    const config = readConfig_();
+    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
+  }
+  if (a === 'setLowStock') {
+    return withLock_(() => {
+      const out = setLowStock_(req);
+      if (out.ok) {
+        out.stock = checkStock_().stock;
+        out.today = todayText_();
+      }
+      return out;
+    });
+  }
+  if (a === 'saveProduct') return withLock_(() => saveProduct_(req));
+  if (a === 'deleteProduct') return withLock_(() => deleteProduct_(req));
+  if (a === 'listPeople') return listPeople_();
+  if (a === 'savePerson') return withLock_(() => savePerson_(req, who));
+  if (a === 'makeInvite') return withLock_(() => makeInvite_(req));
+  if (a === 'revokePhone') return withLock_(() => revokePhone_(req, who));
+  return { ok: false, error: 'unknown-action' };
+}
+
+function handleSync_(req, who) {
   const entries = Array.isArray(req.entries) ? req.entries.slice(0, 300) : [];
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return { ok: false, error: 'busy' };
-  let saved;
+  let res;
   try {
-    saved = upsertEntries_(entries);
-    if (req.phone) touchPhone_(req.phone, req.worker, req.appVersion);
+    res = upsertEntries_(entries, who);
+    if (who) {
+      const p = who.phone;
+      p.lastSync = nowText_();
+      p.worker = who.user.name;
+      if (req.phone) p.phone = String(req.phone).slice(0, 60);
+      if (req.appVersion) p.appVersion = String(req.appVersion).slice(0, 20);
+      writePhoneRow_(p);
+    } else if (req.phone) {
+      touchPhone_(req.phone, req.worker, req.appVersion);
+    }
     if (entries.length) {
       try {
         checkStock_();
@@ -1779,7 +2260,7 @@ function handleSync_(req) {
   } finally {
     lock.releaseLock();
   }
-  return { ok: true, saved, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
+  return { ok: true, saved: res.saved, rejected: res.rejected, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
 }
 
 // ---------------- weekly backup ----------------
@@ -1793,18 +2274,24 @@ function handleSync_(req) {
 // report, so this asks for nothing new.
 
 // Material Use and Stock are left out: the script works both out from Entries.
-// Settings is left out as well, because it holds the secret key.
-const BACKUP_TABS = ['entries', 'materials', 'recipes', 'workers', 'categories'];
+// Settings is left out as well, because it holds the secret key. Users goes without
+// its PIN and Invite code columns, and Phones (which holds the tokens) not at all.
+const BACKUP_TABS = ['entries', 'materials', 'recipes', 'users', 'categories'];
+const BACKUP_BLANK = { users: ['PIN', 'Invite code'] };
 
 function csvCell_(v) {
   const s = str_(v);
   return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
-function sheetCsv_(sh) {
-  return sh
-    .getDataRange()
-    .getValues()
+function sheetCsv_(sh, blankHeaders) {
+  const values = sh.getDataRange().getValues();
+  const blank = (blankHeaders || []).map((name) => values[0].map(str_).indexOf(name)).filter((j) => j >= 0);
+  return values
+    .map(function (row, i) {
+      if (i > 0) blank.forEach((j) => (row[j] = ''));
+      return row;
+    })
     .map(function (row) {
       return row.map(csvCell_).join(',');
     })
@@ -1820,7 +2307,7 @@ function weeklyBackup() {
   BACKUP_TABS.forEach(function (key) {
     const sh = ss.getSheetByName(TAB[key]);
     if (!sh || sh.getLastRow() < 1) return;
-    files.push(Utilities.newBlob(sheetCsv_(sh), 'text/csv', TAB[key].replace(/\s+/g, '-') + '-' + stamp + '.csv'));
+    files.push(Utilities.newBlob(sheetCsv_(sh, BACKUP_BLANK[key]), 'text/csv', TAB[key].replace(/\s+/g, '-') + '-' + stamp + '.csv'));
   });
   if (!files.length) return '';
   const entries = ss.getSheetByName(TAB.entries);
@@ -1830,12 +2317,13 @@ function weeklyBackup() {
     config.appName + ' backup - ' + stamp,
     '',
     'Attached are the tabs of your sheet that cannot be worked out again,',
-    'as CSV files: ' + count + ' entries, plus the materials, recipes and workers.',
+    'as CSV files: ' + count + ' entries, plus the materials, recipes and people.',
     '',
     'Keep this email. To put the data back into a sheet, open the CSV file and use',
     'File > Import > Upload, or open a blank sheet and paste the text in.',
     '',
-    'The secret key is not in here, and neither are the Material Use or Stock tabs:',
+    'The secret key, PINs and phone logins are not in here, and neither are the',
+    'Material Use or Stock tabs:',
     'the script works those out from the entries by itself.',
   ];
   MailApp.sendEmail({
@@ -1855,7 +2343,7 @@ function backUpNow() {
   const stamp = weeklyBackup();
   notify_(stamp
     ? 'Backup emailed to ' + (readSettings_().email || Session.getEffectiveUser().getEmail()) +
-      '.\n\nIt has the entries, materials, recipes and workers as CSV files.\nOne is sent by itself every Sunday. Keep the emails.'
+      '.\n\nIt has the entries, materials, recipes and people as CSV files.\nOne is sent by itself every Sunday. Keep the emails.'
     : 'Nothing to back up yet.');
 }
 
@@ -1909,6 +2397,32 @@ function sendReportNow() {
   notify_('Report sent to ' + to);
 }
 
+// A one-time code for the first active admin (one is added if there is none).
+function adminInvite_() {
+  const users = readUsers_();
+  let admin = users.filter((u) => u.role === 'admin' && u.active)[0];
+  if (!admin) {
+    admin = { id: nextUserId_(users), name: 'Admin', name_hi: '', role: 'admin', pin: '', active: true, tries: 0, lockedUntil: '', invite: '', inviteExpires: '' };
+    writeUser_(admin);
+  }
+  const res = makeInvite_({ id: admin.id });
+  return { code: res.code, name: admin.name };
+}
+
+// Menu: Prism > Make an admin invite code. For a new admin phone, or a forgotten admin PIN.
+function inviteAdmin() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) throw new Error('The sheet is busy. Try again in a minute.');
+  let invite;
+  try {
+    invite = adminInvite_();
+  } finally {
+    lock.releaseLock();
+  }
+  notify_('Admin invite code for ' + invite.name + ':\n\n' + invite.code + '\n\nValid for ' + INVITE_HOURS + ' hours, once. On the admin phone, open Prism, tap "I have an invite code" and type it.');
+  return invite.code;
+}
+
 function showSecretKey() {
   notify_('Secret key for the phones:\n\n' + readSettings_().key);
 }
@@ -1919,6 +2433,7 @@ function onOpen() {
     .addItem('Send today\'s report now', 'sendReportNow')
     .addItem('Email a backup now', 'backUpNow')
     .addItem('Show secret key', 'showSecretKey')
+    .addItem('Make an admin invite code', 'inviteAdmin')
     .addSeparator()
     .addItem('Set up / repair this sheet', 'setup')
     .addToUi();
@@ -2043,8 +2558,20 @@ function setup() {
   const cats = Object.keys(seed.categoryColors || {});
   if (cSh.getLastRow() < 2 && cats.length) writeRows_(cSh, 2, cats.map((k) => [k, seed.categoryColors[k]]), [1, 2]);
 
-  const wSh = ensureSheet_(ss, TAB.workers, ['Name']);
-  if (wSh.getLastRow() < 2 && seed.workers.length) writeRows_(wSh, 2, seed.workers.map((w) => [w]), [1]);
+  // 0.4.0: people who log in. Built once from the old Workers tab (or the starting
+  // names), plus one admin. The Workers tab itself is left alone for one release.
+  const hadUsers = !!ss.getSheetByName(TAB.users);
+  const uSh = ensureSheet_(ss, TAB.users, USER_HEADERS);
+  addMissingHeaders_(uSh, USER_HEADERS);
+  if (!hadUsers && uSh.getLastRow() < 2) {
+    const wSh = ss.getSheetByName(TAB.workers);
+    let names = [];
+    if (wSh && wSh.getLastRow() > 1) names = wSh.getRange(2, 1, wSh.getLastRow() - 1, 1).getValues().map((r) => str_(r[0])).filter(Boolean);
+    else names = (seed.workers || []).slice();
+    const rows = names.map((n, i) => ['u' + (i + 1), n, '', 'worker', '', 'Yes', '', '', '', '']);
+    rows.push(['u' + (names.length + 1), 'Admin', '', 'admin', '', 'Yes', '', '', '', '']);
+    writeRows_(uSh, 2, rows, USER_TEXT_COLS);
+  }
 
   const sSh = ensureSheet_(ss, TAB.settings, ['Setting', 'Value', 'What it means']);
   const have = {};
@@ -2053,7 +2580,8 @@ function setup() {
     if (row[0] in have) return;
     let value = row[1];
     if (row[0] === 'Secret key') value = Utilities.getUuid().replace(/-/g, '').slice(0, 24);
-    if (row[0] === 'Owner PIN') value = seed.ownerPin || '1234';
+    // A sheet that had phones before 0.4.0 gives them two weeks to update.
+    if (row[0] === 'Old phones allowed until') value = 'Owner PIN' in have ? addDays(todayText_(), 14) : '';
     if (row[0] === 'App name') value = seed.appName || 'Prism';
     writeRows_(sSh, sSh.getLastRow() + 1, [[row[0], value, row[2]]], [2]);
   });
@@ -2062,7 +2590,7 @@ function setup() {
 
   addEntryHeaders_(ensureSheet_(ss, TAB.entries, ENTRY_COLS.map((c) => c[1])));
   ensureSheet_(ss, TAB.use, USE_HEADERS);
-  ensureSheet_(ss, TAB.phones, PHONE_HEADERS);
+  addMissingHeaders_(ensureSheet_(ss, TAB.phones, PHONE_HEADERS), PHONE_HEADERS);
   ensureSheet_(ss, TAB.stock, STOCK_HEADERS);
 
   const blank = ss.getSheetByName('Sheet1');
@@ -2079,9 +2607,12 @@ function setup() {
   checkStock_();
 
   const s = readSettings_();
+  // Until an admin has chosen a PIN, every run of setup hands out a fresh code for them.
+  const invite = readUsers_().some((u) => u.role === 'admin' && u.active && u.pin) ? null : adminInvite_();
   const msg =
     'Prism sheet is ready.\n\n' +
     (fixedCells ? 'Fixed garbled text in ' + fixedCells + ' cells.\n' : '') +
+    (invite ? 'Admin invite code: ' + invite.code + ' (for ' + invite.name + ', valid ' + INVITE_HOURS + ' hours). Type it in the app on the admin phone.\n' : '') +
     'Secret key: ' + s.key + '\n' +
     'Time zone: ' + ss.getSpreadsheetTimeZone() + '\n' +
     'Daily email: after ' + s.hour + ':00 to ' + (s.email || Session.getEffectiveUser().getEmail()) + '\n' +

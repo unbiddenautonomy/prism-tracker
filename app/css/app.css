@@ -616,3 +616,20 @@ svg.ic { flex: none; display: block; }
 .recipe-row:last-child { border-bottom: none; }
 .recipe-row .stock-code { font-size: 1.0625rem; font-weight: 600; gap: 8px; }
 .recipe-row .stock-code small { font-size: 0.8125rem; font-weight: 500; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 0.4.0: logins, roles and the People screen ---- */
+.entry-badge.is-refused { color: var(--danger-fg, #ff6b6b); }
+.entry-badge.is-refused::before { background: var(--danger-fg, #ff6b6b); }
+.role-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--text-2); border: 1px solid var(--line-2); vertical-align: middle; }
+.admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.person-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.person-status { font-size: 0.8125rem; font-weight: 500; color: var(--text-2); }
+.person-status.is-ok { color: var(--emerald); }
+.person-status.is-warn { color: var(--warn-fg); }
+.person-status.is-off { color: var(--text-3); }
+.person.is-dim { opacity: 0.6; }
+.invite-code { font-size: 2.5rem; font-weight: 700; letter-spacing: 0.12em; text-align: center; padding: 8px 0; }
+.phone-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.phone-row:first-of-type { border-top: 0; }
+.btn-small { min-height: 40px; padding: 6px 12px; font-size: 0.875rem; }
+:root[data-theme="light"] .person-status.is-ok { color: #059669; }
