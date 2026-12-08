@@ -196,7 +196,20 @@ function customerScreen(key) {
   }
   const nameInput = h('input', { class: 'input', type: 'text', maxlength: 60, autocomplete: 'off', value: c.name });
   const msg = h('div', { class: 'test-result', role: 'status' });
-  const inputs = (data.products || []).map((p) => ({ p, el: moneyInput(c.prices[p.name], p.sell === '' ? t('priceNoPriceShort') : String(p.sell)) }));
+  // Every box starts with the normal price. Only a price that differs is kept as
+  // the customer's own, so the rest keep following the normal price when it changes.
+  const isOwn = (x) => x.el.value !== '' && (x.p.sell === '' || Number(x.el.value) !== Number(x.p.sell));
+  const inputs = (data.products || []).map((p) => {
+    const own = c.prices[p.name];
+    const x = { p, el: moneyInput(own === undefined ? p.sell : own, t('priceNoPriceShort')), tag: h('span', { class: 'person-status' }) };
+    const mark = () => {
+      x.tag.textContent = isOwn(x) ? t('priceTagOwn') : x.p.sell === '' ? t('priceNoPriceShort') : t('priceTagNormal');
+      x.tag.className = 'person-status' + (isOwn(x) ? ' is-ok' : '');
+    };
+    x.el.addEventListener('input', mark);
+    mark();
+    return x;
+  });
 
   async function save() {
     const name = nameInput.value.trim();
@@ -209,7 +222,7 @@ function customerScreen(key) {
     msg.className = 'test-result';
     const prices = {};
     inputs.forEach((x) => {
-      if (x.el.value !== '') prices[x.p.name] = x.el.value;
+      if (isOwn(x)) prices[x.p.name] = x.el.value;
     });
     try {
       data = await sync.saveCustomer({ name, was: isNew ? undefined : c.name, prices });
@@ -245,7 +258,7 @@ function customerScreen(key) {
       inputs.length
         ? h('div', { class: 'stack' }, inputs.map((x) =>
             h('label', { class: 'price-row', style: { '--c': x.p.color } },
-              h('span', { class: 'price-row-name' }, h('span', { class: 'dot' }), nameOf(x.p), h('span', { class: 'hint' }, ' / ' + x.p.unit)),
+              h('span', { class: 'price-row-name' }, h('span', { class: 'dot' }), h('span', { class: 'person-text' }, h('span', null, nameOf(x.p), h('span', { class: 'hint' }, ' / ' + x.p.unit)), x.tag)),
               h('span', { class: 'sale-qty-row' }, h('span', { class: 'sale-unit' }, RUPEE), x.el))))
         : h('div', { class: 'empty' }, t('noProducts')),
       msg,
