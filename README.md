@@ -64,7 +64,6 @@ It prints an address like `http://192.168.1.20:8080`. Open that in Chrome on a p
     - **Raw materials** are colored by their first letter: **R = red, Y = yellow, S = white, P = purple**. Each material in a family gets its own shade (e.g. R1 bright red, R5 deep red). A new code such as `R7` picks up the next red automatically. To override, set `"color": "#hex"`.
     - **Products** use their own `"color"`. If that's blank, they use their `"category"` color from `categoryColors`. If both are blank, they get an automatic neon color.
     - **Hindi notes:** `batchNote_hi` is the Hindi version of a product's note.
-  - `ownerPin`: PIN for ⚙ Settings.
 - **After the Google Sheet is connected:** use **Prism Admin → Recipes** on the phone, or edit the **Recipes / Materials / Workers** tabs in the Sheet. Phones pick up changes by themselves, and the Sheet wins over `config.json`.
 
 After editing `config.json`, `app/js/recipes.js`, `app/js/report.js` or `google-sheet/server.js`, rebuild the script you paste into Google:

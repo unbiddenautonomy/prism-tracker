@@ -1,8 +1,8 @@
 {
-  "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive them from the Google Sheet after logging in.",
+  "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. The Sheet link is here; phones receive the rest from the Sheet after logging in.",
   "appName": "Prism",
   "sheet": {
-    "url": "",
+    "url": "https://script.google.com/macros/s/AKfycbwJ5RhqKU-hZ3xmo1fTb2AdULoDmFl4eQiO8q2sElzeIRigEJNgNvCqtYoJMZOGuzGa4g/exec",
     "key": ""
   },
   "categoryColors": {

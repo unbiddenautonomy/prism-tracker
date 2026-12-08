@@ -25,7 +25,7 @@ The website never contains recipes, names, PINs or the secret key. Phones get th
 2. **Create a free Cloudflare account** at **dash.cloudflare.com/sign-up** and confirm your email.
 3. **Start the upload:** in the Cloudflare dashboard, open **Workers & Pages** → **Create application** → **Get started** → **Drag and drop your files**.
 4. **Pick a project name,** for example `prism-tracker`. Your link looks like **`https://prism-tracker.<your-account>.workers.dev`**.
-   **Your link:** https://prism-tracker.workiket.workers.dev (admins: https://prism-tracker.workiket.workers.dev/admin)
+   **Your link:** https://prism-tracker.unbidden.workers.dev (admins: https://prism-tracker.unbidden.workers.dev/admin)
 5. **Upload:** drag **`prism-website.zip`** into the upload box → **Deploy site**.
 6. **Check it:** open the link on the Mac. You should see the Prism "Who are you?" screen.
 
@@ -53,7 +53,7 @@ Phones pick up the new version the next time they open the app with internet. If
 
 1. In the Sheet, use the **Prism** menu → **Make an admin invite code**. Write down the 6 digits. (Running **Set up / repair this sheet** also shows one, until the admin has a PIN.)
 2. On the admin phone, open the website link. On an iPhone use **Safari** → **Share** → **Add to Home Screen**; on Android use **Chrome** → **⋮** → **Install app**. Open Prism **from the new icon**.
-3. On **Connect this phone**, paste the **Sheet link** and the **Join code** (the Sheet's **Secret key**) → **Connect**. This is the only time anyone types the key.
+3. On **Connect this phone**, the **Sheet link** is already filled in. Type the **Join code** (the Sheet's **Secret key**) → **Connect**. This is the only time anyone types the key.
 4. Tap **I have an invite code**, type the 6 digits, then choose a **6-digit PIN** and type it again.
 
 You are now logged in as admin. The admin screens ask for this PIN again after 30 minutes without use.
@@ -96,7 +96,7 @@ Removing a product only stops workers seeing it — everything already recorded 
 
 ## Safety
 
-- **What's on the website:** only the app's screens and the raw material codes. No recipes, no names, no PINs, no secret key. Without the key, someone who finds the link sees an empty app that can't send or read anything. The website also asks search engines to stay away, so the link has to be shared to be found.
+- **What's on the website:** only the app's screens, the raw material codes and the Sheet link. No recipes, no names, no PINs, no secret key. Without the key, someone who finds the link sees an empty app that can't send or read anything. The website also asks search engines to stay away, so the link has to be shared to be found.
 - **Secret key (join code):** every phone needs it even to see the login screen, so strangers can't try PINs. Invite links carry it, so keep invite messages private.
   - **If it leaks:** change **Secret key** in the Sheet's **Settings** tab. Every phone then needs a new invite link.
 - **Logins:** the Sheet checks every request. A worker's phone cannot add stock, change recipes or alert levels, see reports, or change someone else's entries, whatever is done to the phone.

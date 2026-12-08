@@ -9,9 +9,10 @@ Makes:
 
 Safety: every file on a website can be downloaded by anyone who has the link.
 So the website copy of config.json NEVER has the recipes, the worker names or
-the secret key, and there is no switch to put them there. Phones receive the
-recipes from the Google Sheet after logging in, and the admin's Recipes screen
-is where products are added and changed.
+the secret key, and there is no switch to put them there. It does carry the
+Sheet link, which is harmless without the key. Phones receive the recipes from
+the Google Sheet after logging in, and the admin's Recipes screen is where
+products are added and changed.
 """
 import json
 import os
@@ -23,6 +24,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app")
 SITE = os.path.join(ROOT, "site")
 ZIP = os.path.join(ROOT, "prism-website.zip")
+
+# The live Sheet web app (Apps Script /exec link). Only the website gets it, so
+# the local dev server keeps using its pretend sheet. If the script is deployed
+# under a new link, change it here.
+SHEET_URL = "https://script.google.com/macros/s/AKfycbwJ5RhqKU-hZ3xmo1fTb2AdULoDmFl4eQiO8q2sElzeIRigEJNgNvCqtYoJMZOGuzGa4g/exec"
 
 HEADERS = """/*
   X-Content-Type-Options: nosniff
@@ -53,9 +59,11 @@ def main():
     with open(path, encoding="utf-8") as f:
         cfg = json.load(f)
     safe = {
-        "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. Phones receive them from the Google Sheet after logging in.",
+        "_help": "Website copy. The recipes, the worker names and the Sheet key are NOT here on purpose: anyone with the link can download this file. The Sheet link is here; phones receive the rest from the Sheet after logging in.",
         "appName": cfg.get("appName", "Prism"),
-        "sheet": {"url": "", "key": ""},
+        # The Sheet link is safe to publish: without the key it only answers with
+        # the script version. Shipping it means a phone only needs the key.
+        "sheet": {"url": SHEET_URL, "key": ""},
         "categoryColors": cfg.get("categoryColors", {}),
         # Raw material codes only: they are on the phones' own screens anyway.
         "materials": cfg.get("materials", []),
