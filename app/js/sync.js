@@ -2,7 +2,7 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.5.2';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
@@ -248,8 +248,15 @@ export async function testConnection() {
 // Stock left of every raw material (admin), computed by the sheet from all entries.
 export async function fetchStock() {
   const data = await call({ action: 'stock' });
-  store.setStockCache(data.stock || [], data.today || '');
+  store.setStockCache(data.stock || [], data.today || '', data.plan || null);
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
+  return data;
+}
+
+// Saves stock planning values: { global: {...} } or { material, leadTime, orderCost }.
+export async function savePlanning(req) {
+  const data = await call(Object.assign({ action: 'savePlanning' }, req));
+  store.setStockCache(data.stock || [], data.today || '', data.plan || null);
   return data;
 }
 

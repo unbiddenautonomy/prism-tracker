@@ -161,8 +161,10 @@ export function sheetTakesSales() {
   return !!m && (Number(m[1]) > 0 || Number(m[2]) >= 5);
 }
 
-export function setStockCache(stock, date) {
-  write(KEYS.stock, { stock, date, at: new Date().toISOString() });
+// plan: days left / reorder points from the sheet. Left out = keep the last one.
+export function setStockCache(stock, date, plan) {
+  const keep = plan === undefined ? (getStockCache() || {}).plan || null : plan || null;
+  write(KEYS.stock, { stock, date, plan: keep, at: new Date().toISOString() });
 }
 
 // ---- Who is logged in on this phone ----

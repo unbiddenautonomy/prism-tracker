@@ -4,7 +4,7 @@
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.5.1';
+const PRISM_VERSION = '0.5.2';
 
 const TAB = {
   materials: 'Materials',
@@ -76,7 +76,7 @@ function roleOf_(text) {
   return 'worker';
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -103,7 +103,24 @@ const SETTING_ROWS = [
   ['App name', '', 'Shown in the app and the email.'],
   ['Last report sent', '', 'Filled in automatically. Clear it to send today\'s email again.'],
   ['Last backup', '', 'Filled in automatically when the weekly backup email is sent.'],
+  // Stock planning (admin app: Stock > Planning). Empty = the demo value in brackets.
+  ['Planning: service level %', '', 'How often stock should last until a new order arrives (95). Higher = bigger safety stock.'],
+  ['Planning: holding cost % a year', '', 'Cost of keeping stock for a year, as % of its cost: space, money tied up, spoilage (25).'],
+  ['Planning: usage history days', '', 'How many past days of use the averages are taken from (60).'],
+  ['Planning: lead time days', '', 'Days from ordering to delivery, for materials with no lead time of their own (7).'],
+  ['Planning: order cost', '', 'Cost of placing one order: delivery, paperwork (500).'],
+  ['Planning: cost per unit', '', 'Cost of 1 kg (or unit) of a material that has no Cost in the Prices tab (100).'],
 ];
+// Settings row for each planning value, and the Materials columns for each material's own.
+const PLAN_SETTING_NAMES = {
+  serviceLevel: 'Planning: service level %',
+  holdingPct: 'Planning: holding cost % a year',
+  historyDays: 'Planning: usage history days',
+  leadTime: 'Planning: lead time days',
+  orderCost: 'Planning: order cost',
+  unitCost: 'Planning: cost per unit',
+};
+const PLAN_MATERIAL_COLS = { leadTime: 'Lead time (days)', orderCost: 'Order cost' };
 
 
 // ---------------- helpers ----------------
@@ -719,6 +736,107 @@ function checkStock_(all) {
   return { stock, emailed: fresh.map((r) => r.code) };
 }
 
+// ---------------- stock planning ----------------
+// Days left, reorder point and order size for each raw material (admin only).
+// Lead time and order cost can be set per material (Materials tab, columns added
+// at the end when first saved); cost per unit comes from the Prices tab.
+
+function readPlanSettings_() {
+  const sh = getSS_().getSheetByName(TAB.settings);
+  const map = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach((r) => (map[String(r[0]).trim()] = r[1]));
+  const out = {};
+  Object.keys(PLAN_SETTING_NAMES).forEach((k) => (out[k] = str_(map[PLAN_SETTING_NAMES[k]])));
+  return out;
+}
+
+function planMaterialCols_(sh) {
+  const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(str_);
+  const at = {};
+  Object.keys(PLAN_MATERIAL_COLS).forEach((k) => {
+    const j = head.indexOf(PLAN_MATERIAL_COLS[k]);
+    if (j >= 0) at[k] = j + 1;
+  });
+  return at;
+}
+
+function readPlanMaterials_() {
+  const out = {};
+  const sh = getSS_().getSheetByName(TAB.materials);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const cols = planMaterialCols_(sh);
+  const at = headerMap_(sh, MATERIAL_HEADERS);
+  const data = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  const prices = readPrices_().material;
+  data.forEach((r) => {
+    const code = str_(r[at.Code]);
+    if (!code) return;
+    out[code] = {
+      leadTime: cols.leadTime ? str_(r[cols.leadTime - 1]) : '',
+      orderCost: cols.orderCost ? str_(r[cols.orderCost - 1]) : '',
+      unitCost: prices[code] && prices[code].cost !== '' ? prices[code].cost : '',
+    };
+  });
+  return out;
+}
+
+function plan_(all, stock) {
+  const own = readPlanMaterials_();
+  const plan = planStock(stock, all, todayText_(), readPlanSettings_(), own);
+  plan.own = own; // what is typed in, so the app can show it in its fields
+  plan.raw = readPlanSettings_();
+  return plan;
+}
+
+// The admin app saves planning values. { global: { serviceLevel, ... } } and/or
+// { material, leadTime, orderCost }. '' clears a value (back to the default).
+function savePlanning_(req) {
+  const num = (v) => {
+    if (v === '' || v == null) return '';
+    const n = Number(v);
+    return isNaN(n) || n < 0 ? null : Math.round(n * 1000) / 1000;
+  };
+  if (req.global && typeof req.global === 'object') {
+    for (const k of Object.keys(PLAN_SETTING_NAMES)) {
+      if (!(k in req.global)) continue;
+      const v = num(req.global[k]);
+      if (v === null || (k === 'serviceLevel' && v !== '' && (v < 50 || v >= 100))) return { ok: false, error: 'bad-number' };
+      setSetting_(PLAN_SETTING_NAMES[k], v === '' ? '' : String(v));
+    }
+  }
+  if (req.material) {
+    const code = String(req.material).trim();
+    const sh = getSS_().getSheetByName(TAB.materials);
+    const last = sh ? sh.getLastRow() : 0;
+    if (last < 2) return { ok: false, error: 'unknown-material' };
+    const at = headerMap_(sh, MATERIAL_HEADERS);
+    const codes = sh.getRange(2, at.Code + 1, last - 1, 1).getValues();
+    let row = 0;
+    for (let i = 0; i < codes.length; i++) if (str_(codes[i][0]) === code) row = i + 2;
+    if (!row) return { ok: false, error: 'unknown-material' };
+    for (const k of Object.keys(PLAN_MATERIAL_COLS)) {
+      if (!(k in req)) continue;
+      const v = num(req[k]);
+      if (v === null) return { ok: false, error: 'bad-number' };
+      let col = planMaterialCols_(sh)[k];
+      if (!col) {
+        col = sh.getLastColumn() + 1;
+        sh.getRange(1, col).setValue(PLAN_MATERIAL_COLS[k]).setFontWeight('bold').setBackground('#e2e8f0');
+      }
+      sh.getRange(row, col).setValue(v);
+    }
+  }
+  return stockAnswer_();
+}
+
+// What the Stock screens get: stock now, config and the plan.
+function stockAnswer_() {
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const stock = stockNow_(all, config);
+  return { ok: true, stock, config, today: todayText_(), plan: plan_(all, stock) };
+}
+
 // The admin app sets a material's alert level (empty = no alert).
 function setLowStock_(req) {
   const code = String(req.material || '').trim();
@@ -1296,10 +1414,8 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
   }
-  if (a === 'stock') {
-    const config = readConfig_();
-    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
-  }
+  if (a === 'stock') return stockAnswer_();
+  if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
     return withLock_(() => {
       const out = setLowStock_(req);

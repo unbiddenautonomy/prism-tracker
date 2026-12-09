@@ -1,6 +1,6 @@
 # Prism: project brief
 
-Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 8 Dec 2026 (app and Sheet script **0.5.0**).
+Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 9 Dec 2026 (app and Sheet script **0.5.2**).
 
 ## What it is
 
@@ -42,11 +42,12 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 - Don't delete files or threads, and don't change project settings without being asked.
 - Save CI and Cloudflare minutes.
 
-## Current state (8 Dec 2026)
+## Current state (9 Dec 2026)
 
+- **0.5.2 (stock planning)**: each raw material shows **days of stock left** on the Stock list, and a folded **Planning** card on its own Stock page with average daily use, safety stock, reorder point and suggested order size (EOQ). Formulas: reorder point = d·L + z·σ·√L, EOQ = √(2·D·S/H); maths in `planStock()` in `app/js/report.js`, worked out by the Sheet from every entry (admin only: `stock`, `savePlanning`). A button sets the low stock alert to the reorder point. Values nobody has typed use demo defaults (95% service, 25% holding a year, 60 days of history, 7-day lead time, ₹500 an order, ₹100 a kg) and are tagged **demo**. Defaults live in Settings rows `Planning: …`; a material's own lead time and order cost in Materials columns added at the end on first save; cost per kg is the material's Cost in Prices. Folded **Planning settings** card at the bottom of the Stock list.
 - **0.4.1 (month and year reports)**: the Report screen has a Day / Month / Year switch. The Sheet adds up month and year totals itself and sends only the totals (a year of entries never goes to the phone). Admin only, like the daily report: the Sheet answers `admin-only` to a worker's login. A Sheet still on 0.4.0 keeps working; month and year then show this phone's entries with a note to update the script. Report charts are interactive: tap a column to read that day or month and open it; tap a product to see who made it. Chart colours are the `--viz-*` tokens in `app.css`, checked for colour-blind separation in both themes.
 - **0.4.0 (logins and roles)** is on `main`. It replaced the `/` vs `/admin` split and the shared Owner PIN. The review in [IMPROVEMENTS.md](IMPROVEMENTS.md) found 22 problems; **18 are fixed**, including all three high ones (entries lost with two copies open, ~20 s open on weak signal, hand edits in the Sheet not updating stock).
-- `bash tools/sheet-tests/run.sh` passes **275 checks**. `Code.gs` and `site/` match their sources.
+- `bash tools/sheet-tests/run.sh` passes **343 checks**. `Code.gs` and `site/` match their sources.
 - As of the last chat (not checkable from the code): the laptop is connected, the worker phones and admin iPhone are **not**, and the real recipes haven't been entered yet.
 
 ## Design rules

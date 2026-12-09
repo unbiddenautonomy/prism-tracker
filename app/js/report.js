@@ -399,6 +399,125 @@ export function computeStock(entries, config, date) {
   });
 }
 
+// ---- Stock planning (days left, safety stock, reorder point, order size) ----
+// Standard inventory formulas, worked out from what the factory really used:
+//   average daily use d and its spread s over the last `historyDays` days
+//   days left       = stock left / d
+//   safety stock    = z * s * sqrt(L)            (z from the service level, L = lead time in days)
+//   reorder point   = d * L + safety stock       (order when stock falls to this)
+//   order size (EOQ)= sqrt(2 * D * S / H)        (D = use a year, S = cost of one order,
+//                                                 H = cost to keep one unit a year = cost per unit * holding %)
+// Values nobody has typed in yet use these demo defaults, and are marked as such.
+export const PLAN_DEFAULTS = { serviceLevel: 95, holdingPct: 25, historyDays: 60, leadTime: 7, orderCost: 500, unitCost: 100 };
+
+// z for a service level in % (inverse normal, Acklam's approximation; good to ~1e-9).
+export function zForService(pct) {
+  const p = Math.min(0.9999, Math.max(0.5, Number(pct) / 100 || 0.95));
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  if (p > 0.97575) {
+    const q = Math.sqrt(-2 * Math.log(1 - p));
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  const q = p - 0.5;
+  const r = q * q;
+  return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+
+const planRound1 = (x) => Math.round(x * 10) / 10;
+
+function posNum(v) {
+  const n = Number(v);
+  return v === '' || v == null || isNaN(n) || n < 0 ? null : n;
+}
+
+// Global planning settings with the defaults filled in. `typed` lists what was set.
+export function planSettings(raw) {
+  const out = { typed: [] };
+  Object.keys(PLAN_DEFAULTS).forEach((k) => {
+    const v = posNum(raw && raw[k]);
+    const ok = v != null && v > 0 && !(k === 'serviceLevel' && (v < 50 || v >= 100));
+    out[k] = ok ? v : PLAN_DEFAULTS[k];
+    if (ok) out.typed.push(k);
+  });
+  out.historyDays = Math.min(365, Math.max(7, Math.round(out.historyDays)));
+  return out;
+}
+
+// stock: rows from computeStock. entries: every entry. today: 'YYYY-MM-DD'.
+// settings: global ({ serviceLevel, holdingPct, historyDays, leadTime, orderCost, unitCost }).
+// perMaterial: { code: { leadTime, orderCost, unitCost } } ('' = use the global value).
+// Returns { settings, z, from, to, rows: { code: {...} } }.
+export function planStock(stock, entries, today, settings, perMaterial) {
+  const g = planSettings(settings);
+  const z = zForService(g.serviceLevel);
+  const to = addDays(today, -1); // whole days only: today isn't over yet
+  let from = addDays(today, -g.historyDays);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= to);
+  // A new sheet: count from its first batch or waste, not from days nobody worked.
+  let first = '';
+  live.forEach((e) => {
+    if ((e.type === 'production' || e.type === 'waste') && (!first || e.date < first)) first = e.date;
+  });
+  if (first && first > from) from = first;
+  const days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const index = {};
+  days.forEach((d, i) => (index[d] = i));
+  const use = {};
+  live.forEach((e) => {
+    const field = stockField(e);
+    if (field !== 'used' && field !== 'wasted') return;
+    const i = index[e.date];
+    if (i == null) return;
+    (Array.isArray(e.lines) ? e.lines : []).forEach((l) => {
+      if (!l || !l.material) return;
+      const arr = use[l.material] || (use[l.material] = days.map(() => 0));
+      arr[i] += Number(l.qty) || 0;
+    });
+  });
+  const rows = {};
+  (stock || []).forEach((r) => {
+    const own = (perMaterial && perMaterial[r.code]) || {};
+    const demo = [];
+    const pick = (k) => {
+      const v = posNum(own[k]);
+      if (v != null && v > 0) return v;
+      if (g.typed.indexOf(k) < 0) demo.push(k);
+      return g[k];
+    };
+    const leadTime = pick('leadTime');
+    const orderCost = pick('orderCost');
+    const unitCost = pick('unitCost');
+    const arr = use[r.code] || days.map(() => 0);
+    const n = arr.length;
+    const mean = n ? arr.reduce((a, b) => a + b, 0) / n : 0;
+    const sd = n > 1 ? Math.sqrt(arr.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : 0;
+    const yearly = mean * 365;
+    const holding = (unitCost * g.holdingPct) / 100;
+    const safety = z * sd * Math.sqrt(leadTime);
+    rows[r.code] = {
+      code: r.code,
+      unit: r.unit,
+      days: n,
+      avgDaily: planRound1(mean),
+      sdDaily: planRound1(sd),
+      daysLeft: r.tracked && mean > 0 ? Math.max(0, Math.floor((r.left / mean) * 10) / 10) : null,
+      leadTime,
+      orderCost,
+      unitCost,
+      safetyStock: planRound1(safety),
+      reorderPoint: planRound1(mean * leadTime + safety),
+      orderQty: yearly > 0 && holding > 0 ? planRound1(Math.sqrt((2 * yearly * orderCost) / holding)) : 0,
+      yearlyUse: planRound1(yearly),
+      demo,
+    };
+  });
+  return { settings: g, z: Math.round(z * 100) / 100, from, to, days: days.length, rows };
+}
+
 export function lowStockRows(stock) {
   return (stock || []).filter((r) => r.low);
 }
