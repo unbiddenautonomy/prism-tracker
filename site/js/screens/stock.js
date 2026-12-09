@@ -4,7 +4,7 @@
 import { h, numpad, segmented, dayPicker, noteField, toast, confirmDialog, entryBadge, dot, describeEntry, syncBadge } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
 import { findMaterial, fmtNum, round3, localYmd, localHm, shortDate } from '../recipes.js';
-import { computeStock, finishStockRow, wasteUsesRaw } from '../report.js';
+import { computeStock, finishStockRow, wasteUsesRaw, planStock, PLAN_DEFAULTS } from '../report.js';
 import { stockBar } from '../charts.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
@@ -116,7 +116,7 @@ export function stockScreen(args) {
 
 // ---------------- list ----------------
 
-function stockCard(r, m, max) {
+function stockCard(r, m, max, p) {
   return h(
     'button',
     { class: 'stock-card glass glow' + (r.low ? ' is-low' : ''), style: { '--c': r.color }, onclick: () => nav.go('stock/' + encodeURIComponent(r.code)) },
@@ -132,7 +132,8 @@ function stockCard(r, m, max) {
       'div',
       { class: 'stock-meta' },
       r.low ? h('span', { class: 'low-badge' }, icon('alert', 14), t('stockLowBadge')) : null,
-      h('span', null, !r.tracked ? t('stockNotTracked') : r.lowStock ? t('stockAlertAt', { qty: qtyUnit(r.lowStock, r.unit) }) : t('stockNoAlert'))
+      h('span', null, !r.tracked ? t('stockNotTracked') : r.lowStock ? t('stockAlertAt', { qty: qtyUnit(r.lowStock, r.unit) }) : t('stockNoAlert')),
+      p && p.daysLeft != null ? h('span', { class: 'plan-days' + (p.leadTime && p.daysLeft <= p.leadTime ? ' is-short' : '') }, t('planDaysLeft', { n: fmtNum(p.daysLeft) })) : null
     )
   );
 }
@@ -159,11 +160,13 @@ function listScreen() {
       source.textContent = t('stockFromSheet', { time: when(cur.at) });
       source.className = 'report-source is-sheet';
     }
+    const plan = currentPlan(cur);
     const tracked = cur.rows.filter((r) => r.tracked);
     const max = Math.max(1, ...tracked.map((r) => Math.max(r.left, r.lowStock)));
     box.replaceChildren(
       ...[lowStockBox(cur.rows.filter((r) => r.low), false)].filter(Boolean),
-      ...cur.rows.map((r) => stockCard(r, findMaterial(cfg, r.code), max))
+      ...cur.rows.map((r) => stockCard(r, findMaterial(cfg, r.code), max, plan && plan.rows[r.code])),
+      planSettingsCard(plan)
     );
   }
 
@@ -317,6 +320,7 @@ function itemScreen(code) {
     noteField(draft.note, (v) => (draft.note = v)),
     dayPicker(draft.date, (d) => (draft.date = d), t('stockWhen')),
     alertCard(m),
+    planCard(m, row),
     recentList(m, cfg)
   );
   draw();
@@ -408,4 +412,177 @@ function recentList(m, cfg) {
       )
     )
   );
+}
+
+// ---------------- stock planning ----------------
+// Days left, safety stock, reorder point and order size. Not part of everyday stock
+// work, so it sits folded away at the bottom of the screens.
+
+// The sheet's plan (it sees every phone's entries), or this phone's own without a sheet.
+function currentPlan(cur) {
+  if (!store.sheetConnection().url) {
+    return cur ? planStock(cur.rows, store.allEntries(), localYmd(), {}, {}) : null;
+  }
+  const cache = store.getStockCache();
+  return cache && cache.plan ? cache.plan : null;
+}
+
+const money = (v) => '₹' + fmtNum(v);
+
+function demoTag(p, key) {
+  return p.demo.indexOf(key) >= 0 ? h('span', { class: 'plan-demo' }, t('planDemo')) : null;
+}
+
+function planInput(value, placeholder, label) {
+  return h('input', { class: 'input num plan-input', type: 'text', inputmode: 'decimal', maxlength: 9, autocomplete: 'off', placeholder: placeholder == null ? '' : String(placeholder), value: value === '' || value == null ? '' : String(value), 'aria-label': label });
+}
+
+function planField(label, input, extra) {
+  return h('label', { class: 'plan-field' }, h('span', null, label), input, extra || null);
+}
+
+const cleanNum = (s) => {
+  const v = String(s).trim().replace(',', '.');
+  if (v === '') return '';
+  const n = Number(v);
+  return n >= 0 ? n : null;
+};
+
+function planCard(m, row) {
+  const cur = currentPlan(currentStock());
+  const p = cur && cur.rows[m.code];
+  const sheet = !!store.sheetConnection().url;
+  const summaryText = !p
+    ? t('planTitle')
+    : p.daysLeft != null
+      ? t('planDaysLeft', { n: fmtNum(p.daysLeft) }) + ' · ' + t('planReorderAt', { qty: qtyUnit(p.reorderPoint, m.unit) })
+      : t('planTitle');
+  const body = h('div', { class: 'plan-body' });
+  const details = h('details', { class: 'card glass plan-card' },
+    h('summary', null, icon('chart', 18), h('span', null, t('planTitle')), h('small', { class: 'num' }, p ? summaryText : ''), h('i', { class: 'chev' }, icon('next', 16, 2))),
+    body);
+
+  if (!p) {
+    body.append(h('p', { class: 'hint' }, sheet ? t('planOldSheet') : t('loading')));
+    if (sheet) refreshStock().then(() => details.isConnected && nav.replace('stock/' + encodeURIComponent(m.code)));
+    return details;
+  }
+
+  const lines = [
+    [t('planAvg'), p.avgDaily > 0 ? t('planPerDay', { qty: qtyUnit(p.avgDaily, m.unit) }) : t('planNoUse', { n: cur.days })],
+    [t('planDaysLeftLabel'), p.daysLeft != null ? fmtNum(p.daysLeft) : '–'],
+    [t('planSafety'), qtyUnit(p.safetyStock, m.unit)],
+    [t('planReorder'), qtyUnit(p.reorderPoint, m.unit)],
+    [t('planOrder'), p.orderQty ? qtyUnit(p.orderQty, m.unit) : '–'],
+  ];
+  body.append(
+    h('table', { class: 'mini-table plan-table' }, lines.map((l) => h('tr', null, h('td', null, l[0]), h('td', { class: 'r num' }, l[1])))),
+    h('p', { class: 'hint' }, t('planBasis', { n: cur.days, z: cur.z, sl: cur.settings.serviceLevel })),
+  );
+
+  // Use the reorder point as the low stock alert, so the alert email comes in time.
+  if (p.reorderPoint > 0 && round3(p.reorderPoint) !== round3(m.lowStock || 0)) {
+    const useBtn = h('button', { class: 'btn', onclick: async () => {
+      useBtn.disabled = true;
+      try {
+        if (sheet) await sync.setLowStock(m.code, Math.ceil(p.reorderPoint));
+        else {
+          const all = Object.assign({}, store.getSettings().lowStockLocal || {});
+          all[m.code] = Math.ceil(p.reorderPoint);
+          store.updateSettings({ lowStockLocal: all });
+        }
+        toast(t('stockAlertSaved', { qty: qtyUnit(Math.ceil(p.reorderPoint), m.unit) }));
+        nav.replace('stock/' + encodeURIComponent(m.code));
+      } catch (err) {
+        useBtn.disabled = false;
+        toast(t('stockAlertFail', { err: String((err && err.message) || err) }), 'error', 6000);
+      }
+    } }, icon('bell', 16), t('planUseAlert', { qty: qtyUnit(Math.ceil(p.reorderPoint), m.unit) }));
+    body.append(useBtn);
+  }
+
+  if (!sheet) {
+    body.append(h('p', { class: 'hint' }, t('planNoSheet')));
+    return details;
+  }
+  const own = (cur.own && cur.own[m.code]) || {};
+  const lead = planInput(own.leadTime, cur.settings.leadTime, t('planLeadTime'));
+  const order = planInput(own.orderCost, cur.settings.orderCost, t('planOrderCost'));
+  const cost = planInput(own.unitCost, cur.settings.unitCost, t('planUnitCost', { unit: m.unit }));
+  const save = h('button', { class: 'btn' }, icon('check', 18), t('planSave'));
+  save.onclick = async () => {
+    const v = { leadTime: cleanNum(lead.value), orderCost: cleanNum(order.value), unitCost: cleanNum(cost.value) };
+    if (Object.keys(v).some((k) => v[k] === null)) return toast(t('planBadNumber'), 'error', 5000);
+    save.disabled = true;
+    try {
+      await sync.savePlanning({ material: m.code, leadTime: v.leadTime, orderCost: v.orderCost });
+      if (String(v.unitCost) !== String(own.unitCost === undefined ? '' : own.unitCost)) {
+        await sync.savePrice({ kind: 'material', name: m.code, cost: v.unitCost });
+        await refreshStock();
+      }
+      toast(t('planSaved'));
+      if (save.isConnected) nav.replace('stock/' + encodeURIComponent(m.code));
+    } catch (err) {
+      save.disabled = false;
+      toast(String((err && err.message) || err) === 'unknown-action' ? t('planOldSheet') : t('errorGeneric'), 'error', 6000);
+    }
+  };
+  body.append(
+    h('div', { class: 'plan-fields' },
+      planField(t('planLeadTime'), lead, demoTag(p, 'leadTime')),
+      planField(t('planOrderCost'), order, demoTag(p, 'orderCost')),
+      planField(t('planUnitCost', { unit: m.unit }), cost, demoTag(p, 'unitCost'))),
+    h('p', { class: 'hint' }, t('planFieldsHelp')),
+    save,
+    h('p', { class: 'hint plan-how' }, t('planHow')));
+  // Opened after a save, so the person sees the new numbers.
+  if (sessionStorage.getItem('prism.planOpen') === m.code) details.open = true;
+  details.addEventListener('toggle', () => (details.open ? sessionStorage.setItem('prism.planOpen', m.code) : sessionStorage.removeItem('prism.planOpen')));
+  return details;
+}
+
+// The values every material uses unless it has its own.
+function planSettingsCard(plan) {
+  if (!store.sheetConnection().url || !plan || !plan.settings) return null;
+  const raw = plan.raw || {};
+  const keys = [
+    ['serviceLevel', 'planServiceLevel'],
+    ['holdingPct', 'planHolding'],
+    ['historyDays', 'planHistory'],
+    ['leadTime', 'planDefaultLead'],
+    ['orderCost', 'planDefaultOrder'],
+    ['unitCost', 'planDefaultUnit'],
+  ];
+  const inputs = {};
+  const save = h('button', { class: 'btn' }, icon('check', 18), t('planSave'));
+  save.onclick = async () => {
+    const global = {};
+    for (const [k] of keys) {
+      const v = cleanNum(inputs[k].value);
+      if (v === null || (k === 'serviceLevel' && v !== '' && (v < 50 || v >= 100))) return toast(t('planBadNumber'), 'error', 5000);
+      global[k] = v;
+    }
+    save.disabled = true;
+    try {
+      await sync.savePlanning({ global });
+      toast(t('planSaved'));
+      if (save.isConnected) nav.replace('stock');
+    } catch (err) {
+      save.disabled = false;
+      toast(String((err && err.message) || err) === 'unknown-action' ? t('planOldSheet') : t('errorGeneric'), 'error', 6000);
+    }
+  };
+  const details = h('details', { class: 'card glass plan-card' },
+    h('summary', null, icon('sliders', 18), h('span', null, t('planSettingsTitle')), h('small', null, t('planSettingsSub')), h('i', { class: 'chev' }, icon('next', 16, 2))),
+    h('div', { class: 'plan-body' },
+      h('p', { class: 'hint' }, t('planSettingsHelp')),
+      h('div', { class: 'plan-fields' }, keys.map(([k, label]) => {
+        inputs[k] = planInput(raw[k], PLAN_DEFAULTS[k], t(label));
+        return planField(t(label), inputs[k], raw[k] === '' || raw[k] == null ? h('span', { class: 'plan-demo' }, t('planDemo')) : null);
+      })),
+      save,
+      h('p', { class: 'hint plan-how' }, t('planHow'))));
+  if (sessionStorage.getItem('prism.planOpen') === '*') details.open = true;
+  details.addEventListener('toggle', () => (details.open ? sessionStorage.setItem('prism.planOpen', '*') : sessionStorage.removeItem('prism.planOpen')));
+  return details;
 }

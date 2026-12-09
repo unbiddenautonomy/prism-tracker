@@ -28,7 +28,7 @@ var adminCode = (/Admin invite code: (\d{6})/.exec(setupMsg) || [])[1];
 check('setup hands out an admin invite code', !!adminCode, setupMsg);
 check('hourly + weekly triggers', __triggers.length === 2 && __triggers.some(function (t) { return t.fn === 'hourlyCheck'; }) && __triggers.some(function (t) { return t.fn === 'weeklyBackup'; }), __triggers.map(function (t) { return t.fn; }));
 var setupMsg2 = setup(); // running again must not duplicate anything
-check('setup is safe to re-run', rows('Materials').length === 9 && rows('Recipes').length === 3 && __triggers.length === 2 && rows('Settings').length === 7, [rows('Settings').length, __triggers.length]);
+check('setup is safe to re-run', rows('Materials').length === 9 && rows('Recipes').length === 3 && __triggers.length === 2 && rows('Settings').length === SETTING_ROWS.length, [rows('Settings').length, __triggers.length]);
 
 var seeded = readConfig_().products;
 check('sample products seeded with recipes',
@@ -272,6 +272,30 @@ check('deleting a stock entry undoes it', stockOf(stockNow_(), 'S2').left === 59
 // stock + report actions, daily email
 var stockRes = post({ key: s.key, token: adminTok, action: 'stock' });
 check('stock action', stockRes.ok && stockOf(stockRes.stock, 'S2').left === 59 && stockRes.today === today, stockRes);
+
+// stock planning: days left, safety stock, reorder point, order size
+check('z for 95% / 99% service', Math.abs(zForService(95) - 1.6449) < 0.001 && Math.abs(zForService(99) - 2.3263) < 0.001, [zForService(95), zForService(99)]);
+var pe = [];
+for (var pi = 1; pi <= 30; pi++) pe.push({ date: addDays('2026-11-01', pi - 1), type: 'production', batches: 1, lines: [{ material: 'Y1', qty: pi % 2 ? 10 : 20, unit: 'kg' }] });
+pe.push({ date: '2026-10-20', time: '08:00', type: 'stock', move: 'in', lines: [{ material: 'Y1', qty: 1000, unit: 'kg' }] });
+var pst = computeStock(pe, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-01');
+var pl = planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 10 } }).rows.Y1;
+check('plan: average use 15 a day, 36.6 days left', pl.avgDaily === 15 && pl.daysLeft === 36.6, pl);
+check('plan: reorder point = 15 x 10 + 1.645 x s x sqrt(10)', pl.reorderPoint === 176.5 && pl.safetyStock === 26.5, pl);
+check('plan: order size = sqrt(2 x 5475 x 500 / 25)', pl.orderQty === 468, pl.orderQty);
+check('plan: untyped values are marked demo, typed ones not', pl.demo.join() === 'orderCost,unitCost' && pl.leadTime === 10, pl.demo);
+check('plan: nothing used = no days left and no order size', planStock(pst, [], '2026-12-01', {}, {}).rows.Y1.daysLeft === null && planStock(pst, [], '2026-12-01', {}, {}).rows.Y1.orderQty === 0);
+check('stock action carries the plan', stockRes.plan && stockRes.plan.rows.S2 && stockRes.plan.settings.serviceLevel === 95 && stockRes.plan.rows.S2.demo.indexOf('leadTime') >= 0, stockRes.plan && stockRes.plan.settings);
+var sp = post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 99, leadTime: 5 } });
+check('global planning saved in Settings', sp.ok && readSettings_() && sp.plan.settings.serviceLevel === 99 && sp.plan.settings.leadTime === 5 && sp.plan.raw.serviceLevel === '99', sp.plan && sp.plan.settings);
+check('a service level of 100% is refused', post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 100 } }).error === 'bad-number');
+var spm = post({ key: s.key, token: adminTok, action: 'savePlanning', material: 'S2', leadTime: 12, orderCost: 800 });
+var mHead = sheet('Materials').getRange(1, 1, 1, sheet('Materials').getLastColumn()).getValues()[0];
+check('a material\'s own lead time goes in new Materials columns', spm.ok && mHead.indexOf('Lead time (days)') >= 9 && mHead.indexOf('Order cost') >= 9 && spm.plan.rows.S2.leadTime === 12 && spm.plan.rows.S2.orderCost === 800 && spm.plan.own.S2.leadTime === '12', mHead);
+check('other materials keep the global lead time', spm.plan.rows.S1.leadTime === 5);
+check('phones still read the Materials tab after the new columns', readConfig_().materials.length === 9 && readConfig_().warnings.filter(function (w) { return w.indexOf('Materials') === 0; }).length === 0, readConfig_().warnings);
+check('clearing a material value goes back to the global one', post({ key: s.key, token: adminTok, action: 'savePlanning', material: 'S2', leadTime: '' }).plan.rows.S2.leadTime === 5);
+post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: '', leadTime: '' } });
 var repRes = post({ key: s.key, token: adminTok, action: 'report', day: today });
 check('report action includes stock', repRes.ok && stockOf(repRes.stock, 'S2').left === 59);
 sendReportNow();
@@ -505,6 +529,7 @@ check('the login screen now lists the worker', post({ key: s.key, action: 'hello
 ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'].forEach(function (a) {
   check('a worker cannot ' + a, as(wTok, { action: a, name: 'X', id: 'u1', material: 'S2', value: 1, recipe: { S1: 1 } }).error === 'admin-only');
 });
+check('a worker cannot change planning', as(wTok, { action: 'savePlanning', global: { leadTime: 1 } }).error === 'admin-only');
 ['month', 'year'].forEach(function (period) {
   var r = as(wTok, { action: 'report', period: period, periodKey: period === 'year' ? today.slice(0, 4) : today.slice(0, 7) });
   check('a worker cannot see the ' + period + ' report', r.error === 'admin-only' && !r.report, r);

@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.1")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.2")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -156,7 +156,82 @@ def demo_people():
     workers = [{"id": "u%d" % (i + 1), "name": n, "name_hi": "", "role": "worker", "pin": ("1111", "2222")[i]} for i, n in enumerate(names)]
     return workers + DEMO_PEOPLE
 PIN_LENGTH = {"worker": 4, "sales": 4, "admin": 6}
-ADMIN_ACTIONS = {"report", "stock", "setLowStock", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
+# Stock planning: the same formulas as planStock() in app/js/report.js.
+PLAN_DEFAULTS = {"serviceLevel": 95, "holdingPct": 25, "historyDays": 60, "leadTime": 7, "orderCost": 500, "unitCost": 100}
+
+
+def plan_stock(db, stock, today):
+    from statistics import NormalDist
+    raw_g = (db.get("plan") or {}).get("global", {})
+    own_m = (db.get("plan") or {}).get("materials", {})
+    g, typed = {}, []
+    for k, d in PLAN_DEFAULTS.items():
+        try:
+            v = float(raw_g.get(k, ""))
+        except ValueError:
+            v = 0
+        ok = v > 0 and not (k == "serviceLevel" and not 50 <= v < 100)
+        g[k] = v if ok else d
+        if ok:
+            typed.append(k)
+    g["historyDays"] = min(365, max(7, round(g["historyDays"])))
+    z = NormalDist().inv_cdf(g["serviceLevel"] / 100)
+    t = datetime.date.fromisoformat(today)
+    to = t - datetime.timedelta(days=1)
+    frm = t - datetime.timedelta(days=g["historyDays"])
+    live = [e for e in db["entries"].values() if e.get("status") != "deleted" and str(e.get("date", "")) <= to.isoformat()]
+    firsts = [e["date"] for e in live if e.get("type") in ("production", "waste")]
+    if firsts and min(firsts) > frm.isoformat():
+        frm = datetime.date.fromisoformat(min(firsts))
+    days = [(frm + datetime.timedelta(days=i)).isoformat() for i in range((to - frm).days + 1)]
+    idx = {d: i for i, d in enumerate(days)}
+    use = {}
+    for e in live:
+        if e.get("type") == "production" or (e.get("type") == "waste" and not e.get("madeBefore")):
+            i = idx.get(e.get("date"))
+            if i is None:
+                continue
+            for l in e.get("lines") or []:
+                use.setdefault(l.get("material"), [0.0] * len(days))[i] += float(l.get("qty") or 0)
+    prices = (db.get("prices") or {}).get("material", {})
+    own_out, rows = {}, {}
+    r1 = lambda x: round(x * 10) / 10
+    for r in stock:
+        code = r["code"]
+        own = dict(own_m.get(code, {}))
+        own["unitCost"] = (prices.get(code) or {}).get("cost", "")
+        own_out[code] = {k: own.get(k, "") for k in ("leadTime", "orderCost", "unitCost")}
+        demo, vals = [], {}
+        for k in ("leadTime", "orderCost", "unitCost"):
+            try:
+                v = float(own.get(k) or 0)
+            except ValueError:
+                v = 0
+            if v > 0:
+                vals[k] = v
+            else:
+                vals[k] = g[k]
+                if k not in typed:
+                    demo.append(k)
+        arr = use.get(code, [0.0] * len(days))
+        n = len(arr)
+        mean = sum(arr) / n if n else 0
+        sd = (sum((a - mean) ** 2 for a in arr) / (n - 1)) ** 0.5 if n > 1 else 0
+        yearly = mean * 365
+        holding = vals["unitCost"] * g["holdingPct"] / 100
+        safety = z * sd * vals["leadTime"] ** 0.5
+        rows[code] = {"code": code, "unit": r["unit"], "days": n, "avgDaily": r1(mean), "sdDaily": r1(sd),
+                      "daysLeft": max(0, int(r["left"] / mean * 10) / 10) if r["tracked"] and mean > 0 else None,
+                      "leadTime": vals["leadTime"], "orderCost": vals["orderCost"], "unitCost": vals["unitCost"],
+                      "safetyStock": r1(safety), "reorderPoint": r1(mean * vals["leadTime"] + safety),
+                      "orderQty": r1((2 * yearly * vals["orderCost"] / holding) ** 0.5) if yearly > 0 and holding > 0 else 0,
+                      "yearlyUse": r1(yearly), "demo": demo}
+    g["typed"] = typed
+    return {"settings": g, "z": round(z * 100) / 100, "from": frm.isoformat(), "to": to.isoformat(), "days": len(days),
+            "rows": rows, "own": own_out, "raw": {k: raw_g.get(k, "") for k in PLAN_DEFAULTS}}
+
+
+ADMIN_ACTIONS = {"report", "stock", "setLowStock", "savePlanning", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
 
 
 def people(db):
@@ -533,11 +608,39 @@ def handle_mock(req):
         entries = [e for e in db["entries"].values() if str(e.get("date", "")).startswith(month)]
         stock = compute_stock(list(db["entries"].values()), cfg, day)
         return {"ok": True, "entries": entries, "phones": list(db["phones"].values()), "config": cfg, "stock": stock, "today": datetime.date.today().isoformat()}
+    if action == "savePlanning":
+        db = load_db()
+        db.setdefault("plan", {"global": {}, "materials": {}})
+        def num(v):
+            if v in ("", None):
+                return ""
+            try:
+                n = float(v)
+            except (TypeError, ValueError):
+                return None
+            return None if n < 0 else n
+        for k, v in (req.get("global") or {}).items():
+            if k in PLAN_DEFAULTS:
+                n = num(v)
+                if n is None or (k == "serviceLevel" and n != "" and not 50 <= n < 100):
+                    return {"ok": False, "error": "bad-number"}
+                db["plan"]["global"][k] = "" if n == "" else str(n).rstrip("0").rstrip(".")
+        if req.get("material"):
+            own = db["plan"]["materials"].setdefault(req["material"], {})
+            for k in ("leadTime", "orderCost"):
+                if k in req:
+                    n = num(req[k])
+                    if n is None:
+                        return {"ok": False, "error": "bad-number"}
+                    own[k] = "" if n == "" else str(n).rstrip("0").rstrip(".")
+        save_db(db)
+        action = "stock"
     if action == "stock":
         db = load_db()
         cfg = sheet_config(db)
         today = datetime.date.today().isoformat()
-        return {"ok": True, "stock": compute_stock(list(db["entries"].values()), cfg, today), "config": cfg, "today": today}
+        stock = compute_stock(list(db["entries"].values()), cfg, today)
+        return {"ok": True, "stock": stock, "config": cfg, "today": today, "plan": plan_stock(db, stock, today)}
     if action == "setLowStock":
         code = str(req.get("material") or "")
         value = req.get("value")
