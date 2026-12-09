@@ -19,7 +19,16 @@ let draft = null; // the person being edited
 function problem(err) {
   const code = String((err && err.message) || err || '');
   const known = ['name-taken', 'no-name', 'last-admin', 'not-active', 'own-phone', 'unknown-user', 'unknown-phone'];
-  return known.indexOf(code) >= 0 ? t('peopleErr_' + code) : t('loginErrReach');
+  if (known.indexOf(code) >= 0) return t('peopleErr_' + code);
+  // Say what really went wrong: "no internet" only when the phone is really offline.
+  if (code === 'timeout') return t('errSlow');
+  if (code === 'login-needed') return t('errLoggedOut');
+  if (code === 'admin-only') return t('stErrAdmin');
+  if (code === 'bad-key') return t('stErrKey');
+  if (code.indexOf('sheet-columns') === 0) return t('stErrColumns');
+  if (navigator.onLine === false) return t('loginErrReach');
+  if (/fetch|network|load failed/i.test(code)) return t('stErrReach');
+  return t('errSheet', { code });
 }
 
 function load() {
