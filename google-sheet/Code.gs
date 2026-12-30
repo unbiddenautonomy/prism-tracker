@@ -870,6 +870,230 @@ function planStock(stock, entries, today, settings, perMaterial) {
   return { settings: g, z: Math.round(z * 100) / 100, from, to, days: days.length, rows };
 }
 
+// ---- Next month: production forecast and the raw material it needs ----
+// Each product's batches are forecast per weekday: the average of the same weekday over
+// the last `weeks` weeks (so a Sunday off stays off). Raw material needed = forecast
+// batches x today's recipe, plus the usual waste share. Stock is run down day by day to
+// find when each material runs out, and "order by" = that day - delivery days.
+// opts: { weeks: 8, horizon: 30 }
+function forecastNeeds(entries, config, stock, plan, today, opts) {
+  const o = opts || {};
+  const weeks = Math.max(2, Math.min(26, Number(o.weeks) || 8));
+  const horizon = Math.max(7, Math.min(90, Number(o.horizon) || 30));
+  const to = addDays(today, -1);
+  let from = addDays(today, -weeks * 7);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= to);
+  let first = '';
+  live.forEach((e) => {
+    if (e.type === 'production' && (!first || e.date < first)) first = e.date;
+  });
+  if (first && first > from) from = first;
+  const dow = (ymd) => {
+    const p = ymd.split('-').map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+  };
+  const seen = [0, 0, 0, 0, 0, 0, 0]; // how many of each weekday the window has
+  for (let d = from; d <= to; d = addDays(d, 1)) seen[dow(d)] += 1;
+  const lastFrom = addDays(today, -horizon);
+  const prods = {};
+  const order = [];
+  const prodOf = (name) => {
+    if (!prods[name]) {
+      prods[name] = { name, color: productColor(config, name), byDow: [0, 0, 0, 0, 0, 0, 0], last: 0 };
+      order.push(name);
+    }
+    return prods[name];
+  };
+  ((config && config.products) || []).forEach((p) => prodOf(p.name));
+  const used = {};
+  const wasted = {};
+  live.forEach((e) => {
+    if (e.date < from) return;
+    const lines = Array.isArray(e.lines) ? e.lines : [];
+    if (e.type === 'production') {
+      const b = Number(e.batches) || 0;
+      const p = prodOf(e.product || '?');
+      p.byDow[dow(e.date)] += b;
+      if (e.date >= lastFrom) p.last += b;
+      lines.forEach((l) => l && l.material && (used[l.material] = (used[l.material] || 0) + (Number(l.qty) || 0)));
+    } else if (e.type === 'waste' && wasteUsesRaw(e)) {
+      lines.forEach((l) => l && l.material && (wasted[l.material] = (wasted[l.material] || 0) + (Number(l.qty) || 0)));
+    }
+  });
+  const days = [];
+  for (let i = 1; i <= horizon; i++) days.push(addDays(today, i));
+  const recipeOf = {};
+  ((config && config.products) || []).forEach((p) => (recipeOf[p.name] = p.recipe || {}));
+  const needByDay = {};
+  const totalByDay = days.map(() => 0);
+  const products = order.map((name) => {
+    const p = prods[name];
+    const perDow = p.byDow.map((v, i) => (seen[i] ? v / seen[i] : 0));
+    const perDay = days.map((d) => perDow[dow(d)]);
+    perDay.forEach((v, i) => {
+      totalByDay[i] += v;
+      const recipe = recipeOf[name] || {};
+      Object.keys(recipe).forEach((code) => {
+        const arr = needByDay[code] || (needByDay[code] = days.map(() => 0));
+        arr[i] += v * (Number(recipe[code]) || 0);
+      });
+    });
+    const next = perDay.reduce((a, b) => a + b, 0);
+    return { name, color: p.color, next: Math.round(next * 10) / 10, last: Math.round(p.last * 10) / 10 };
+  }).filter((p) => p.next > 0 || p.last > 0).sort((a, b) => b.next - a.next);
+  const materials = (stock || []).map((r) => {
+    const share = used[r.code] ? (wasted[r.code] || 0) / used[r.code] : 0;
+    const daily = (needByDay[r.code] || days.map(() => 0)).map((v) => v * (1 + share));
+    const need = daily.reduce((a, b) => a + b, 0);
+    const lead = plan && plan.rows && plan.rows[r.code] ? plan.rows[r.code].leadTime : PLAN_DEFAULTS.leadTime;
+    let runOut = '';
+    if (r.tracked && need > 0) {
+      let left = r.left;
+      for (let i = 0; i < days.length; i++) {
+        left -= daily[i];
+        if (left < 0) {
+          runOut = days[i];
+          break;
+        }
+      }
+      if (r.left <= 0) runOut = today;
+    }
+    const orderBy = runOut ? addDays(runOut, -Math.ceil(lead)) : '';
+    const status = !need ? 'none' : !r.tracked ? 'unknown' : !runOut ? 'ok' : orderBy <= today ? 'now' : orderBy <= addDays(today, 7) ? 'soon' : 'later';
+    return {
+      code: r.code,
+      unit: r.unit,
+      color: r.color,
+      tracked: r.tracked,
+      left: r.left,
+      need: Math.round(need * 10) / 10,
+      shortfall: r.tracked ? Math.max(0, Math.round((need - r.left) * 10) / 10) : 0,
+      wasteShare: Math.round(share * 1000) / 10,
+      runOut,
+      orderBy: orderBy && orderBy < today ? today : orderBy,
+      leadTime: lead,
+      status,
+    };
+  });
+  const rank = { now: 0, soon: 1, later: 2, unknown: 3, ok: 4, none: 5 };
+  materials.sort((a, b) => rank[a.status] - rank[b.status] || (a.runOut || '9').localeCompare(b.runOut || '9') || b.need - a.need);
+  const totalNext = totalByDay.reduce((a, b) => a + b, 0);
+  return {
+    from,
+    to,
+    weeks,
+    horizon,
+    days,
+    perDay: totalByDay.map((v) => Math.round(v * 10) / 10),
+    totalNext: Math.round(totalNext * 10) / 10,
+    totalLast: Math.round(products.reduce((a, p) => a + p.last, 0) * 10) / 10,
+    products,
+    materials,
+  };
+}
+
+// ---- Most important materials (ABC) ----
+// Ranked by what a year of use costs. The few that make up 80% of the money are "A"
+// (watch closely), the next 15% "B", the rest "C".
+function abcRank(plan) {
+  const rows = Object.keys((plan && plan.rows) || {}).map((code) => {
+    const r = plan.rows[code];
+    return { code, unit: r.unit, yearlyUse: r.yearlyUse, unitCost: r.unitCost, value: Math.round(r.yearlyUse * r.unitCost), demoCost: r.demo.indexOf('unitCost') >= 0 };
+  });
+  rows.sort((a, b) => b.value - a.value);
+  const total = rows.reduce((a, r) => a + r.value, 0);
+  let cum = 0;
+  rows.forEach((r) => {
+    const before = total ? cum / total : 1;
+    cum += r.value;
+    r.share = total ? Math.round((r.value / total) * 1000) / 10 : 0;
+    r.cls = !r.value ? 'C' : before < 0.8 ? 'A' : before < 0.95 ? 'B' : 'C';
+  });
+  return { total, rows };
+}
+
+// ---- What waste costs ----
+// Cost of a waste entry = its raw material x cost per unit (from the plan). Totals for
+// the last 30, 90 and 365 days, and one bar per month for the last 12 months.
+function wasteLosses(entries, config, plan, today) {
+  const costOf = (code) => (plan && plan.rows && plan.rows[code] ? plan.rows[code].unitCost : PLAN_DEFAULTS.unitCost);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= today);
+  const months = [];
+  for (let i = 11; i >= 0; i--) {
+    const p = today.slice(0, 7).split('-').map(Number);
+    const m = p[0] * 12 + (p[1] - 1) - i;
+    const mm = (m % 12) + 1;
+    months.push({ key: Math.floor(m / 12) + '-' + (mm < 10 ? '0' : '') + mm, cost: 0, count: 0 });
+  }
+  const monthAt = {};
+  months.forEach((m, i) => (monthAt[m.key] = i));
+  const windows = {};
+  [30, 90, 365].forEach((n) => {
+    windows[n] = { from: addDays(today, -(n - 1)), count: 0, cost: 0, spoiled: 0, mats: {}, reasons: {}, workers: {}, usedKg: {} };
+  });
+  const add = (obj, key, init) => obj[key] || (obj[key] = init);
+  live.forEach((e) => {
+    const lines = Array.isArray(e.lines) ? e.lines : [];
+    if (e.type === 'production') {
+      Object.keys(windows).forEach((n) => {
+        const w = windows[n];
+        if (e.date < w.from) return;
+        lines.forEach((l) => l && l.material && (w.usedKg[l.material] = (w.usedKg[l.material] || 0) + (Number(l.qty) || 0)));
+      });
+      return;
+    }
+    if (e.type !== 'waste') return;
+    let cost = 0;
+    lines.forEach((l) => {
+      if (l && l.material) cost += (Number(l.qty) || 0) * costOf(l.material);
+    });
+    const mi = monthAt[e.date.slice(0, 7)];
+    if (mi != null) {
+      months[mi].cost += cost;
+      months[mi].count += 1;
+    }
+    Object.keys(windows).forEach((n) => {
+      const w = windows[n];
+      if (e.date < w.from) return;
+      w.count += 1;
+      w.cost += cost;
+      if (!e.material) w.spoiled += Number(e.batches) || 0;
+      const rs = add(w.reasons, e.reason || 'other', { reason: e.reason || 'other', count: 0, cost: 0 });
+      rs.count += 1;
+      rs.cost += cost;
+      const wk = add(w.workers, e.worker || '?', { worker: e.worker || '?', count: 0, cost: 0 });
+      wk.count += 1;
+      wk.cost += cost;
+      lines.forEach((l) => {
+        if (!l || !l.material) return;
+        const q = Number(l.qty) || 0;
+        const m = add(w.mats, l.material, { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), kg: 0, cost: 0 });
+        m.kg += q;
+        m.cost += q * costOf(l.material);
+      });
+    });
+  });
+  const round = (x) => Math.round(x);
+  const out = { months: months.map((m) => ({ key: m.key, cost: round(m.cost), count: m.count })), windows: {} };
+  Object.keys(windows).forEach((n) => {
+    const w = windows[n];
+    const list = (obj) => Object.keys(obj).map((k) => obj[k]);
+    out.windows[n] = {
+      from: w.from,
+      count: w.count,
+      cost: round(w.cost),
+      spoiled: Math.round(w.spoiled * 10) / 10,
+      materials: list(w.mats).map((m) => {
+        const usedKg = w.usedKg[m.code] || 0;
+        return { code: m.code, unit: m.unit, color: m.color, kg: Math.round(m.kg * 10) / 10, cost: round(m.cost), rate: usedKg + m.kg > 0 ? Math.round((m.kg / (usedKg + m.kg)) * 1000) / 10 : 0 };
+      }).sort((a, b) => b.cost - a.cost),
+      reasons: list(w.reasons).map((r) => ({ reason: r.reason, count: r.count, cost: round(r.cost) })).sort((a, b) => b.cost - a.cost),
+      workers: list(w.workers).map((r) => ({ worker: r.worker, count: r.count, cost: round(r.cost) })).sort((a, b) => b.cost - a.cost),
+    };
+  });
+  return out;
+}
+
 function lowStockRows(stock) {
   return (stock || []).filter((r) => r.low);
 }
@@ -1231,7 +1455,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.5.2';
+const PRISM_VERSION = '0.6.0';
 
 const TAB = {
   materials: 'Materials',
@@ -1303,7 +1527,7 @@ function roleOf_(text) {
   return 'worker';
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -2053,15 +2277,27 @@ function savePlanning_(req) {
       sh.getRange(row, col).setValue(v);
     }
   }
-  return stockAnswer_();
+  return planningAnswer_();
 }
 
-// What the Stock screens get: stock now, config and the plan.
-function stockAnswer_() {
+// What the admin's Planning screens get: stock now, the plan (days left, reorder
+// points), next month's forecast and what waste cost. All worked out here from every
+// entry, so the admin's phone needs only the answers.
+function planningAnswer_() {
   const all = readAllEntries_();
   const config = readConfig_();
   const stock = stockNow_(all, config);
-  return { ok: true, stock, config, today: todayText_(), plan: plan_(all, stock) };
+  const today = todayText_();
+  const plan = plan_(all, stock);
+  return {
+    ok: true,
+    today,
+    config,
+    stock,
+    plan,
+    forecast: forecastNeeds(all, config, stock, plan, today, { weeks: 8, horizon: 30 }),
+    losses: wasteLosses(all, config, plan, today),
+  };
 }
 
 // The admin app sets a material's alert level (empty = no alert).
@@ -2641,7 +2877,11 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
   }
-  if (a === 'stock') return stockAnswer_();
+  if (a === 'stock') {
+    const config = readConfig_();
+    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
+  }
+  if (a === 'planning') return planningAnswer_();
   if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
     return withLock_(() => {

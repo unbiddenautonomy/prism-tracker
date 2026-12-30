@@ -1,7 +1,7 @@
 // Home. What it shows depends on the login's role:
 //   production (role 'worker'): Batches made, Waste / Spill, Today's entries.
 //   sales: the sales home.
-//   admin: four sections (Production, Inventory, Sales, Reports), then People and Settings.
+//   admin: five sections (Production, Inventory, Sales, Reports, Planning), then People and Settings.
 // An admin who opens Production or Sales gets the very same screen those people see.
 import { h, syncBadge } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
@@ -106,7 +106,8 @@ function adminHome() {
         action({ color: '#00F5A0', icon: 'flask', title: t('secProduction'), sub: t('secProductionSub'), onclick: () => nav.go('factory') }),
         action({ color: '#3D8BFF', icon: 'stack', title: t('secInventory'), sub: t('secInventorySub'), onclick: () => nav.go('inventory') }),
         action({ color: '#22D3EE', icon: 'box', title: t('secSales'), sub: t('secSalesSub'), onclick: () => nav.go('sales') }),
-        action({ color: '#A855F7', icon: 'chart', title: t('secReports'), sub: t('secReportsSub'), onclick: openReport })
+        action({ color: '#A855F7', icon: 'chart', title: t('secReports'), sub: t('secReportsSub'), onclick: openReport }),
+        action({ color: '#E5484D', icon: 'bell', title: t('secPlanning'), sub: t('secPlanningSub'), onclick: () => nav.go('planning') })
       ),
       syncBadge(),
       h(

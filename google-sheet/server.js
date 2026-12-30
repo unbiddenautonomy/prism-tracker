@@ -4,7 +4,7 @@
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.5.2';
+const PRISM_VERSION = '0.6.0';
 
 const TAB = {
   materials: 'Materials',
@@ -76,7 +76,7 @@ function roleOf_(text) {
   return 'worker';
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -826,15 +826,27 @@ function savePlanning_(req) {
       sh.getRange(row, col).setValue(v);
     }
   }
-  return stockAnswer_();
+  return planningAnswer_();
 }
 
-// What the Stock screens get: stock now, config and the plan.
-function stockAnswer_() {
+// What the admin's Planning screens get: stock now, the plan (days left, reorder
+// points), next month's forecast and what waste cost. All worked out here from every
+// entry, so the admin's phone needs only the answers.
+function planningAnswer_() {
   const all = readAllEntries_();
   const config = readConfig_();
   const stock = stockNow_(all, config);
-  return { ok: true, stock, config, today: todayText_(), plan: plan_(all, stock) };
+  const today = todayText_();
+  const plan = plan_(all, stock);
+  return {
+    ok: true,
+    today,
+    config,
+    stock,
+    plan,
+    forecast: forecastNeeds(all, config, stock, plan, today, { weeks: 8, horizon: 30 }),
+    losses: wasteLosses(all, config, plan, today),
+  };
 }
 
 // The admin app sets a material's alert level (empty = no alert).
@@ -1414,7 +1426,11 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
   }
-  if (a === 'stock') return stockAnswer_();
+  if (a === 'stock') {
+    const config = readConfig_();
+    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
+  }
+  if (a === 'planning') return planningAnswer_();
   if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
     return withLock_(() => {

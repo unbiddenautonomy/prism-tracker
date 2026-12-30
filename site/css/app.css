@@ -516,7 +516,7 @@ svg.ic { flex: none; display: block; }
 .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(3, 6, 12, 0.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; align-items: flex-end; justify-content: center; padding: 16px; animation: fade 0.2s; }
 .dialog { width: 100%; max-width: 520px; padding: 22px; display: flex; flex-direction: column; gap: 12px; margin-bottom: env(safe-area-inset-bottom); background: var(--dialog-bg); border: 1px solid var(--line-2); border-radius: 24px; animation: up 0.28s var(--ease); box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8); }
 .dialog-title { margin: 0; font-size: 1.25rem; font-weight: 650; letter-spacing: -0.02em; }
-.dialog-msg { margin: 0; color: var(--text-2); }
+.dialog-msg { margin: 0; color: var(--text-2); white-space: pre-line; }
 .dialog-warn { margin: 0; color: var(--danger-fg); font-weight: 550; font-size: 0.875rem; }
 .dialog-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 @keyframes up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -652,8 +652,52 @@ svg.ic { flex: none; display: block; }
 .plan-field .plan-demo { grid-area: tag; justify-self: start; }
 .plan-demo { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--text-2); background: var(--fill); border: 1px dashed var(--line-3); }
 .plan-how { font-size: 0.8125rem; }
-.plan-days { margin-left: auto; font-variant-numeric: tabular-nums; }
-.plan-days.is-short { color: var(--danger-fg); font-weight: 600; }
+/* Planning tools (admin): an answer in words first, numbers after. */
+.plan-field > span small { display: block; margin-top: 2px; font-size: 0.8125rem; color: var(--text-3); line-height: 1.35; }
+.answer-box { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: var(--r); background: var(--fill); border: 1px solid var(--line-2); font-size: 0.9375rem; line-height: 1.4; }
+.answer-box > .ic { flex: none; margin-top: 1px; color: var(--text-2); }
+.answer-box b { display: block; font-weight: 650; color: var(--text); }
+.answer-box span { display: block; color: var(--text-2); font-size: 0.875rem; margin-top: 2px; }
+.answer-box.is-bad { background: var(--danger-bg); border-color: var(--danger-line); }
+.answer-box.is-bad > .ic { color: var(--danger-fg); }
+.answer-box.is-warn { background: rgba(255, 159, 0, 0.08); border-color: rgba(255, 159, 0, 0.3); }
+.answer-box.is-warn > .ic { color: var(--warn-fg); }
+.answer-box.is-good > .ic { color: var(--ok-fg); }
+.status-pill { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 3px 10px; border-radius: 999px; font-size: 0.8125rem; font-weight: 600; color: var(--text-2); background: var(--fill); border: 1px solid var(--line); white-space: nowrap; }
+.status-pill.is-now { color: var(--danger-fg); background: var(--danger-bg); border-color: var(--danger-line); }
+.status-pill.is-soon { color: var(--warn-fg); background: rgba(255, 159, 0, 0.08); border-color: rgba(255, 159, 0, 0.3); }
+.status-pill.is-ok { color: var(--ok-fg); }
+.plan-row { position: relative; display: flex; flex-direction: column; gap: 4px; width: 100%; padding: 14px 44px 14px 16px; text-align: left; color: var(--text); }
+.plan-row .chev { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--text-3); }
+.plan-row-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plan-row-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 1rem; }
+.plan-row-name small { color: var(--text-2); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-row-big { font-size: 1.25rem; font-weight: 650; }
+.plan-row-big small { font-size: 0.875rem; font-weight: 500; color: var(--text-2); }
+.plan-row-sub { font-size: 0.875rem; color: var(--text-2); }
+.fc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.fc-row:first-of-type { border-top: none; }
+.fc-row-nums { font-size: 0.875rem; color: var(--text-2); text-align: right; white-space: nowrap; }
+.fc-row-status { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 600; color: var(--text-2); }
+.fc-row-status.is-now { color: var(--danger-fg); }
+.fc-row-status.is-soon { color: var(--warn-fg); }
+.fc-row-status.is-ok { color: var(--ok-fg); font-weight: 500; }
+.prio-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font-size: 0.8125rem; font-weight: 700; background: var(--fill-2); color: var(--text); margin-right: 2px; }
+.prio-badge.is-A { background: var(--danger-bg); color: var(--danger-fg); border: 1px solid var(--danger-line); }
+.panel-title .grow { margin-right: auto; }
+.plan-row-big.is-out { color: var(--danger-fg); }
+.count-diff:empty { display: none; }
+.link-btn { display: inline; padding: 0; color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.count-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 14px 16px; }
+.count-name { display: flex; align-items: center; gap: 8px; font-size: 1rem; min-width: 0; }
+.count-name small { color: var(--text-2); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count-book { text-align: right; font-size: 0.875rem; color: var(--text-2); }
+.count-book small { display: block; font-size: 0.8125rem; color: var(--text-3); }
+.count-field { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 0.9375rem; color: var(--text-2); }
+.count-input { text-align: right; font-size: 1.25rem; font-weight: 600; min-height: 52px; }
+.count-diff { grid-column: 1 / -1; min-height: 1.2em; font-size: 0.875rem; font-weight: 600; color: var(--text-2); }
+.count-diff.is-more { color: var(--ok-fg); }
+.count-diff.is-less, .count-diff.is-bad { color: var(--danger-fg); }
 .alert-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
 .alert-input { font-size: 1.25rem; font-weight: 600; text-align: right; }
 .alert-unit { color: var(--text-2); font-weight: 550; }
