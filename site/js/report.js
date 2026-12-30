@@ -742,6 +742,156 @@ export function wasteLosses(entries, config, plan, today) {
   return out;
 }
 
+// ---- Smart alerts (admin) ----
+// Where a material stands: 'now' (order now), 'soon' (order within a week of
+// delivery time), 'ok', 'idle' (not used lately) or 'unknown' (stock not tracked).
+export function reorderStatus(row, p) {
+  if (!row || !row.tracked) return 'unknown';
+  if (!p || !(p.avgDaily > 0)) return 'idle';
+  if (row.left <= p.reorderPoint) return 'now';
+  if (p.daysLeft != null && p.daysLeft <= p.leadTime + 7) return 'soon';
+  return 'ok';
+}
+
+function ymdNum(ymd) {
+  const p = String(ymd).split('-').map(Number);
+  return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000);
+}
+
+// The app checks the numbers by itself and lists what needs a look, most urgent first.
+// No chat and no outside service: plain rules on the Sheet's own entries.
+// Each alert: { kind, level: 'bad'|'warn'|'info', go: screen to open, ...numbers for its sentence }.
+// The phone words it in its own language from the kind.
+export function spotAlerts(entries, stock, plan, forecast, today) {
+  const out = [];
+  const rows = (plan && plan.rows) || {};
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+  const fc = {};
+  ((forecast && forecast.materials) || []).forEach((m) => (fc[m.code] = m));
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= today);
+  let first = '';
+  live.forEach((e) => {
+    if (!first || e.date < first) first = e.date;
+  });
+  const age = first ? ymdNum(today) - ymdNum(first) : 0; // days of history on the sheet
+
+  // 1. What to order. Same rules as the Reorder and Next 30 days screens.
+  (stock || []).forEach((r) => {
+    const p = rows[r.code];
+    const f = fc[r.code];
+    if (!r.tracked || !((p && p.avgDaily > 0) || (f && f.need > 0))) return;
+    const st = reorderStatus(r, p);
+    const go = 'reorder/' + r.code;
+    const days = p && p.daysLeft != null ? p.daysLeft : null;
+    const qty = p ? Math.round(p.orderQty) : 0;
+    if (r.left <= 0) {
+      out.push({ kind: 'out', level: 'bad', go, code: r.code, unit: r.unit, qty });
+    } else if (st === 'now' || (f && f.status === 'now')) {
+      out.push({ kind: 'orderNow', level: 'bad', go, code: r.code, unit: r.unit, left: r1(r.left), days, qty });
+    } else if (st === 'soon' || (f && f.status === 'soon')) {
+      // The earlier of: the day stock falls to the order point, and the forecast's "order by".
+      let date = p && p.avgDaily > 0 ? addDays(today, Math.max(0, Math.floor((r.left - p.reorderPoint) / p.avgDaily))) : '';
+      if (f && f.orderBy && (f.status === 'soon' || f.status === 'now') && (!date || f.orderBy < date)) date = f.orderBy;
+      out.push({ kind: 'orderSoon', level: 'warn', go, code: r.code, unit: r.unit, left: r1(r.left), days, date });
+    }
+  });
+
+  // 2. Used in recipes, but nobody has put in its stock, so no warning can come.
+  const blind = ((forecast && forecast.materials) || []).filter((m) => m.status === 'unknown').map((m) => m.code);
+  if (blind.length) out.push({ kind: 'notTracked', level: 'info', go: 'stock', n: blind.length, codes: blind.join(', ') });
+
+  // 3. Waste: the last 30 days against the 5 months before, per material and per worker.
+  const recentFrom = addDays(today, -29);
+  const beforeFrom = addDays(today, -179);
+  const mat = {};
+  const who = {};
+  const take = (obj, key) => obj[key] || (obj[key] = { used: 0, wasted: 0, usedBefore: 0, wastedBefore: 0, wasteLines: 0 });
+  live.forEach((e) => {
+    if (e.date < beforeFrom || (e.type !== 'production' && e.type !== 'waste')) return;
+    const recent = e.date >= recentFrom;
+    let kg = 0;
+    (Array.isArray(e.lines) ? e.lines : []).forEach((l) => {
+      if (!l || !l.material) return;
+      const q = Number(l.qty) || 0;
+      kg += q;
+      const m = take(mat, l.material);
+      if (e.type === 'production') recent ? (m.used += q) : (m.usedBefore += q);
+      else if (recent) {
+        m.wasted += q;
+        m.wasteLines += 1;
+      } else m.wastedBefore += q;
+    });
+    if (!recent || !e.worker) return;
+    const w = take(who, e.worker);
+    if (e.type === 'production') w.used += kg;
+    else {
+      w.wasted += kg;
+      w.wasteLines += 1;
+    }
+  });
+  if (age >= 60) {
+    Object.keys(mat).forEach((code) => {
+      const m = mat[code];
+      if (m.wasteLines < 2 || m.usedBefore + m.wastedBefore <= 0) return;
+      const now = pct(m.wasted, m.used + m.wasted);
+      const usual = pct(m.wastedBefore, m.usedBefore + m.wastedBefore);
+      if (usual > 0 ? now >= usual * 1.5 && now - usual >= 2 : now >= 3) out.push({ kind: 'wasteUp', level: 'warn', go: 'losses', code, now, usual });
+    });
+  }
+  const makers = Object.keys(who).filter((k) => who[k].used > 0);
+  if (makers.length >= 2) {
+    let used = 0;
+    let wasted = 0;
+    makers.forEach((k) => {
+      used += who[k].used;
+      wasted += who[k].wasted;
+    });
+    // Each person against everyone else who made batches.
+    makers.forEach((k) => {
+      const w = who[k];
+      const now = pct(w.wasted, w.used + w.wasted);
+      const others = pct(wasted - w.wasted, used - w.used + wasted - w.wasted);
+      if (w.wasteLines >= 3 && now >= others * 2 && now - others >= 3) out.push({ kind: 'workerWaste', level: 'info', go: 'losses', name: k, now, others });
+    });
+  }
+
+  // 4. Batches: the last 7 whole days against the 4 weeks before.
+  if (age >= 35) {
+    let now = 0;
+    let before = 0;
+    const weekFrom = addDays(today, -7);
+    const monthFrom = addDays(today, -35);
+    live.forEach((e) => {
+      if (e.type !== 'production' || e.date >= today || e.date < monthFrom) return;
+      if (e.date >= weekFrom) now += Number(e.batches) || 0;
+      else before += Number(e.batches) || 0;
+    });
+    const usual = before / 4;
+    if (usual >= 5 && now <= usual * 0.6) out.push({ kind: 'batchesDown', level: 'warn', go: 'report', now: r1(now), usual: Math.round(usual) });
+    else if (usual >= 5 && now >= usual * 1.5) out.push({ kind: 'batchesUp', level: 'info', go: 'forecast', now: r1(now), usual: Math.round(usual) });
+  }
+
+  // 5. The shelf hasn't been counted for a month.
+  if ((stock || []).some((r) => r.tracked)) {
+    let counted = '';
+    live.forEach((e) => {
+      if (e.type === 'stock' && String(e.entered || '').indexOf('Stock count') === 0 && e.date > counted) counted = e.date;
+    });
+    if (counted) {
+      const days = ymdNum(today) - ymdNum(counted);
+      if (days >= 30) out.push({ kind: 'countDue', level: 'info', go: 'count', days, last: counted });
+    } else if (age >= 30) out.push({ kind: 'countNever', level: 'info', go: 'count' });
+  }
+
+  // 6. Materials in use with no price: rupee amounts are only examples.
+  const noPrice = Object.keys(rows).filter((code) => rows[code].avgDaily > 0 && (rows[code].demo || []).indexOf('unitCost') >= 0);
+  if (noPrice.length) out.push({ kind: 'noPrice', level: 'info', go: 'prices', n: noPrice.length, codes: noPrice.join(', ') });
+
+  const rank = { bad: 0, warn: 1, info: 2 };
+  return out.map((a, i) => ({ a, i })).sort((x, y) => rank[x.a.level] - rank[y.a.level] || x.i - y.i).map((x) => x.a);
+}
+
 export function lowStockRows(stock) {
   return (stock || []).filter((r) => r.low);
 }

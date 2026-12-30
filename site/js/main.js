@@ -25,6 +25,7 @@ import { forecastScreen } from './screens/forecast.js';
 import { priorityScreen } from './screens/priority.js';
 import { lossesScreen } from './screens/losses.js';
 import { countScreen } from './screens/count.js';
+import { alertsScreen } from './screens/alerts.js';
 
 const ROUTES = {
   home: () => homeScreen(),
@@ -54,11 +55,12 @@ const ROUTES = {
   priority: () => priorityScreen(),
   losses: () => lossesScreen(),
   count: () => countScreen(),
+  alerts: () => alertsScreen(),
 };
 
 // Screens that need no login, and screens only an admin may open.
 const BEFORE_LOGIN = ['connect', 'who', 'join'];
-const PLANNING = ['planning', 'plansettings', 'reorder', 'forecast', 'priority', 'losses', 'count'];
+const PLANNING = ['planning', 'plansettings', 'alerts', 'reorder', 'forecast', 'priority', 'losses', 'count'];
 const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'].concat(PLANNING);
 // Of those, the ones that ask for the admin's PIN again after a while.
 const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'].concat(PLANNING);

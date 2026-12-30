@@ -838,14 +838,16 @@ function planningAnswer_() {
   const stock = stockNow_(all, config);
   const today = todayText_();
   const plan = plan_(all, stock);
+  const forecast = forecastNeeds(all, config, stock, plan, today, { weeks: 8, horizon: 30 });
   return {
     ok: true,
     today,
     config,
     stock,
     plan,
-    forecast: forecastNeeds(all, config, stock, plan, today, { weeks: 8, horizon: 30 }),
+    forecast,
     losses: wasteLosses(all, config, plan, today),
+    alerts: spotAlerts(all, stock, plan, forecast, today),
   };
 }
 

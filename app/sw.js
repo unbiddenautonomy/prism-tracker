@@ -52,6 +52,8 @@ const CORE = [
   './js/screens/priority.js',
   './js/screens/losses.js',
   './js/screens/count.js',
+  './js/screens/alerts.js',
+  './js/screens/find.js',
   './icons/app-192.png',
   './icons/admin-192.png',
   './icons/favicon-64.png',

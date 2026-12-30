@@ -672,8 +672,8 @@ svg.ic { flex: none; display: block; }
 .plan-row-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .plan-row-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 1rem; }
 .plan-row-name small { color: var(--text-2); font-size: 0.875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-row-big { font-size: 1.25rem; font-weight: 650; }
-.plan-row-big small { font-size: 0.875rem; font-weight: 500; color: var(--text-2); }
+.plan-row-big { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 1.25rem; font-weight: 650; }
+.plan-row-big small { flex: none; font-size: 0.9375rem; font-weight: 500; color: var(--text-2); }
 .plan-row-sub { font-size: 0.875rem; color: var(--text-2); }
 .fc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .fc-row:first-of-type { border-top: none; }
@@ -950,3 +950,38 @@ body::before { display: none; }
 /* Green status text: readable, not neon. */
 :root { --ok-fg: #5FC49A; }
 .person-status.is-ok { color: var(--ok-fg); }
+
+/* ---------- Admin home search (0.6.0) ---------- */
+.find { display: flex; flex-direction: column; gap: 10px; }
+.find-box { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 0 8px 0 16px; border-radius: var(--r); color: var(--text-3); cursor: text; transition: border-color 0.15s, box-shadow 0.15s; }
+.find-box:focus-within { border-color: color-mix(in srgb, var(--blue) 55%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 14%, transparent); }
+.find-input { flex: 1; min-width: 0; height: 52px; border: 0; background: transparent; color: var(--text); font-size: 1rem; outline: none; }
+.find-input::placeholder { color: var(--text-3); }
+.find-clear { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: var(--text-3); }
+.find-clear:active { background: var(--fill); }
+.find-results { display: flex; flex-direction: column; gap: 8px; }
+.find-results:empty { display: none; }
+.find-hit { display: grid; grid-template-columns: 40px 1fr 18px; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 10px 14px; text-align: left; color: var(--text); border-radius: var(--r); }
+.find-hit.is-first { border-color: color-mix(in srgb, var(--blue) 45%, transparent); }
+.find-hit .chev { color: var(--text-3); }
+.find-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--a); background: color-mix(in srgb, var(--a) 13%, transparent); border: 1px solid color-mix(in srgb, var(--a) 28%, transparent); }
+.find-text { display: flex; flex-direction: column; min-width: 0; }
+.find-text b { font-weight: 600; font-size: 1rem; }
+.find-text span { font-size: 0.875rem; color: var(--text-2); margin-top: 1px; }
+.find-none { padding: 6px 2px; }
+.find-none p { margin: 0 0 6px; }
+.find-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.find-chips .chip { height: 44px; padding: 0 16px; font-weight: 550; }
+.home-rest { gap: 16px; }
+
+/* ---------- Smart alerts (0.6.0) ---------- */
+.alert-row { --tone: var(--blue); display: grid; grid-template-columns: 40px 1fr 18px; align-items: center; gap: 12px; width: 100%; padding: 14px; text-align: left; color: var(--text); border-left: 4px solid var(--tone); }
+.alert-row.is-bad { --tone: var(--danger-fg); }
+.alert-row.is-warn { --tone: #FF9F00; }
+.alert-row .chev { color: var(--text-3); }
+.alert-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 13%, transparent); }
+.alert-text { display: flex; flex-direction: column; min-width: 0; }
+.alert-text b { font-weight: 650; font-size: 1rem; }
+.alert-text span { font-size: 0.875rem; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
+.how-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.45; }
+.section-label { margin: 8px 2px 0; font-size: 0.8125rem; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-2); }

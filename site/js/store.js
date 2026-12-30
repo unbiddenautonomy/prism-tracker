@@ -153,7 +153,7 @@ export function getPlanningCache() {
 export function setPlanningCache(data) {
   if (!data || !data.plan) return;
   const keep = {};
-  ['today', 'stock', 'plan', 'forecast', 'losses'].forEach((k) => (keep[k] = data[k]));
+  ['today', 'stock', 'plan', 'forecast', 'losses', 'alerts'].forEach((k) => (keep[k] = data[k]));
   write(KEYS.planning, { data: keep, at: new Date().toISOString() });
 }
 

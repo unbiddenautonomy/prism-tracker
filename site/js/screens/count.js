@@ -122,6 +122,7 @@ export function countScreen() {
         });
       });
       typed = {};
+      store.updateSettings({ lastStockCount: localYmd() }); // hides "time to count" for 30 days
       toast(changes.length ? t('countSaved', { n: changes.length }) : t('countAllSame'));
       sync.syncNow();
       nav.replace('count');

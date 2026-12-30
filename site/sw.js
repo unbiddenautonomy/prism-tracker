@@ -1,6 +1,6 @@
 // Offline support. Answers from the saved copy first, so the app opens at once even
 // on a weak signal, and fetches a fresh copy quietly for the next open.
-const VERSION = 'prism-20261230-220347'; // tools/make_website.py stamps a new value for each upload
+const VERSION = 'prism-20261230-223928'; // tools/make_website.py stamps a new value for each upload
 // Pages use their clean addresses ('./' and './admin'); Cloudflare redirects the .html names,
 // and a saved redirect can't be used to open a page offline.
 const SEND_TAG = 'prism-send';
@@ -52,6 +52,8 @@ const CORE = [
   './js/screens/priority.js',
   './js/screens/losses.js',
   './js/screens/count.js',
+  './js/screens/alerts.js',
+  './js/screens/find.js',
   './icons/app-192.png',
   './icons/admin-192.png',
   './icons/favicon-64.png',

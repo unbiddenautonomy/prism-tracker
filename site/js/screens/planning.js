@@ -8,8 +8,8 @@
 // answer is kept on the phone, so the tools open at once and work offline.
 import { h, toast } from '../ui.js';
 import { t, getLang } from '../i18n.js';
-import { localYmd, localHm, shortDate, fmtNum, normalizeConfig } from '../recipes.js';
-import { computeStock, planStock, forecastNeeds, wasteLosses, PLAN_DEFAULTS } from '../report.js';
+import { localYmd, localHm, shortDate, fmtNum, normalizeConfig, addDays } from '../recipes.js';
+import { computeStock, planStock, forecastNeeds, wasteLosses, spotAlerts, reorderStatus, PLAN_DEFAULTS } from '../report.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
@@ -25,12 +25,14 @@ function computeHere(entries, config, today, raw, own) {
   const plan = planStock(stock, entries, today, raw || {}, own || {});
   plan.own = own || {};
   plan.raw = raw || {};
+  const forecast = forecastNeeds(entries, cfg, stock, plan, today, { weeks: 8, horizon: 30 });
   return {
     today,
     stock,
     plan,
-    forecast: forecastNeeds(entries, cfg, stock, plan, today, { weeks: 8, horizon: 30 }),
+    forecast,
     losses: wasteLosses(entries, cfg, plan, today),
+    alerts: spotAlerts(entries, stock, plan, forecast, today),
   };
 }
 
@@ -70,6 +72,20 @@ export async function savePlanning(req) {
 }
 
 const oldSheet = () => last.err === 'unknown-action';
+
+// Smart alerts to show (see alerts.js). A stock count saved on this phone in the last
+// 30 days hides "time to count" even when every number matched (then nothing is saved).
+export function alertList(data) {
+  if (!data || !Array.isArray(data.alerts)) return null;
+  const counted = store.getSettings().lastStockCount || '';
+  const recent = counted && counted >= addDays(localYmd(), -29);
+  return data.alerts.filter((a) => !(recent && (a.kind === 'countDue' || a.kind === 'countNever')));
+}
+
+// How many need a look soon (red and orange), for the badges on Home and Planning.
+export function urgentCount(data) {
+  return (alertList(data) || []).filter((a) => a.level === 'bad' || a.level === 'warn').length;
+}
 
 function when(iso) {
   if (!iso) return '';
@@ -167,18 +183,13 @@ function tile(o) {
 }
 
 // How many materials need ordering now (for the Reorder tile's badge).
-export function reorderStatus(row, p) {
-  if (!row || !row.tracked) return 'unknown';
-  if (!p || !(p.avgDaily > 0)) return 'idle';
-  if (row.left <= p.reorderPoint) return 'now';
-  if (p.daysLeft != null && p.daysLeft <= p.leadTime + 7) return 'soon';
-  return 'ok';
-}
+export { reorderStatus };
 
 export function planningScreen() {
   const cur = planningData();
   const data = cur && cur.data;
   const now = data ? data.stock.filter((r) => reorderStatus(r, data.plan.rows[r.code]) === 'now').length : 0;
+  const alerts = data && Array.isArray(data.alerts) ? urgentCount(data) : 0;
   const demo = data && data.plan && Object.keys(data.plan.rows).some((k) => data.plan.rows[k].demo.length);
   if (store.sheetConnection().url && !cur) refreshPlanning().then(() => nav.currentRoute().name === 'planning' && nav.replace('planning'));
   return {
@@ -190,7 +201,8 @@ export function planningScreen() {
       h(
         'div',
         { class: 'actions' },
-        tile({ color: '#E5484D', icon: 'bell', title: t('toolReorder'), sub: now ? t('toolReorderNow', { n: now }) : t('toolReorderSub'), badge: now, onclick: () => nav.go('reorder') }),
+        tile({ color: '#E5484D', icon: 'sparkle', title: t('toolAlerts'), sub: alerts ? (alerts === 1 ? t('alertsTitle1') : t('alertsTitle', { n: alerts })) : t('toolAlertsSub'), badge: alerts, onclick: () => nav.go('alerts') }),
+        tile({ color: '#FF6B3D', icon: 'bell', title: t('toolReorder'), sub: now ? t('toolReorderNow', { n: now }) : t('toolReorderSub'), badge: now, onclick: () => nav.go('reorder') }),
         tile({ color: '#3D8BFF', icon: 'chart', title: t('toolForecast'), sub: t('toolForecastSub'), onclick: () => nav.go('forecast') }),
         tile({ color: '#A855F7', icon: 'stack', title: t('toolPriority'), sub: t('toolPrioritySub'), onclick: () => nav.go('priority') }),
         tile({ color: '#FF9F00', icon: 'drop', title: t('toolLosses'), sub: t('toolLossesSub'), onclick: () => nav.go('losses') }),

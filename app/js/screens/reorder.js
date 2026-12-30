@@ -42,7 +42,7 @@ export function reorderScreen(args) {
               h('span', { class: 'plan-row-name' }, dot(r.color), h('b', null, r.code), m && nameOf(m) !== r.code ? h('small', null, nameOf(m)) : null),
               statusPill(status)),
             r.tracked && r.left <= 0 ? h('div', { class: 'plan-row-big is-out' }, t('reorderOut'))
-              : p && p.daysLeft != null ? h('div', { class: 'plan-row-big num' }, t('planDaysLeft', { n: fmtNum(p.daysLeft) }), h('small', null, ' · ' + qtyUnit(r.left, r.unit) + ' ' + t('stockLeft'))) : null,
+              : p && p.daysLeft != null ? h('div', { class: 'plan-row-big num' }, h('span', null, qtyUnit(r.left, r.unit) + ' ' + t('stockLeft')), h('small', null, t('planDaysShort', { n: fmtNum(p.daysLeft) }))) : null,
             h('div', { class: 'plan-row-sub' }, line),
             h('span', { class: 'chev' }, icon('next', 18)));
         }),

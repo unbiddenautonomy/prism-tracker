@@ -314,6 +314,27 @@ var we = [{ date: '2026-12-08', type: 'waste', reason: 'spill', worker: 'Son', m
 var wl = wasteLosses(we, {}, { rows: { S1: { unitCost: 50 } } }, '2026-12-09');
 check('waste cost: last 30 days = 2 kg x 50', wl.windows['30'].cost === 100 && wl.windows['30'].materials[0].rate === 20 && wl.windows['30'].reasons[0].reason === 'spill', wl.windows['30']);
 check('waste cost: a year counts the June batch too, and its month', wl.windows['365'].cost === 300 && wl.windows['365'].spoiled === 1 && wl.months[11].cost === 100 && wl.months[5].key === '2026-06' && wl.months[5].cost === 200, wl.months);
+// smart alerts
+var al = spotAlerts(pe, pst, planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 40 } }), null, '2026-12-01');
+check('alerts: order now, never counted, no price; most urgent first', al.map(function (a) { return a.kind; }).join() === 'orderNow,countNever,noPrice' && al[0].code === 'Y1' && al[0].go === 'reorder/Y1' && al[0].level === 'bad' && al[0].left === pst[0].left && al[2].codes === 'Y1', al);
+check('alerts: nothing to order with a short delivery time', spotAlerts(pe, pst, planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 3 } }), null, '2026-12-01').filter(function (a) { return a.code; }).length === 0);
+var outE = pe.slice(0, 30).concat([{ date: '2026-10-20', time: '08:00', type: 'stock', move: 'in', lines: [{ material: 'Y1', qty: 450, unit: 'kg' }] }]);
+var outSt = computeStock(outE, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-01');
+var outAl = spotAlerts(outE, outSt, planStock(outSt, outE, '2026-12-01', {}, {}), null, '2026-12-01');
+check('alerts: out of stock says how much to order', outAl[0].kind === 'out' && outAl[0].qty > 0, outAl[0]);
+var ae = [];
+for (var ad = '2026-07-01'; ad <= '2026-12-22'; ad = addDays(ad, 1)) ae.push({ date: ad, type: 'production', product: 'Y111', batches: 1, worker: ae.length % 2 ? 'Ravi' : 'Asha', lines: [{ material: 'Y1', qty: 10, unit: 'kg' }] });
+for (var aw = '2026-07-05'; aw <= '2026-11-30'; aw = addDays(aw, 10)) ae.push({ date: aw, type: 'waste', reason: 'spill', worker: 'Asha', material: 'Y1', lines: [{ material: 'Y1', qty: 1, unit: 'kg' }] });
+['2026-12-05', '2026-12-10', '2026-12-15'].forEach(function (d) { ae.push({ date: d, type: 'waste', reason: 'spill', worker: 'Ravi', material: 'Y1', lines: [{ material: 'Y1', qty: 4, unit: 'kg' }] }); });
+ae.push({ date: '2026-11-15', time: '09:00', type: 'stock', move: 'in', entered: 'Stock count: 5000 kg counted, app had 0', lines: [{ material: 'Y1', qty: 5000, unit: 'kg' }] });
+var aSt = computeStock(ae, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-30');
+var al2 = spotAlerts(ae, aSt, planStock(aSt, ae, '2026-12-30', {}, {}), null, '2026-12-30');
+check('alerts: waste up, fewer batches, one person\'s waste, count due, no price', al2.map(function (a) { return a.kind; }).join() === 'wasteUp,batchesDown,workerWaste,countDue,noPrice', al2);
+check('alerts: Y1 waste 5.2% against 1% usual', al2[0].code === 'Y1' && al2[0].now === 5.2 && al2[0].usual === 1, al2[0]);
+check('alerts: no batches in 7 days, usually 7', al2[1].now === 0 && al2[1].usual === 7 && al2[1].go === 'report', al2[1]);
+check('alerts: Ravi wasted 9.8%, everyone else 0%', al2[2].name === 'Ravi' && al2[2].now === 9.8 && al2[2].others === 0, al2[2]);
+check('alerts: last count 45 days ago', al2[3].days === 45 && al2[3].last === '2026-11-15', al2[3]);
+check('planning action carries the alerts', Array.isArray(planRes.alerts), planRes.alerts);
 var sp = post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 99, leadTime: 5 } });
 check('global planning saved in Settings', sp.ok && readSettings_() && sp.plan.settings.serviceLevel === 99 && sp.plan.settings.leadTime === 5 && sp.plan.raw.serviceLevel === '99', sp.plan && sp.plan.settings);
 check('a service level of 100% is refused', post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 100 } }).error === 'bad-number');
