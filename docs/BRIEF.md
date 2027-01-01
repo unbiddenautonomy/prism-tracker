@@ -84,7 +84,8 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 4. Remaining review findings: #8 daily email is a one-time snapshot, #12b stock rules written three times, #18 every sync reads the whole Entries tab, #19 rounding to 3 decimals, #11 parked.
 5. **Roles:** merge the 0.4.0 pull request, then follow "Updating a Sheet from before 0.4.0" in [google-sheet/SETUP.md](../google-sheet/SETUP.md). Next release: remove `admin.html`, the admin icons, the Workers tab and the Owner PIN row.
 6. Decide whether the repo should be private. It is public now.
-7. Optional: in Cloudflare, **prism-tracker → Settings → Build → Build watch paths**, exclude `docs/*`, `tools/*`, `*.md`, so docs-only pushes skip even without `[skip ci]`. This is a dashboard setting, not in the repo.
+7. Four Sheet tests use "yesterday" in the month report, so they fail when run on the 1st of a month. They pass on other days.
+8. Optional: in Cloudflare, **prism-tracker → Settings → Build → Build watch paths**, exclude `docs/*`, `tools/*`, `*.md`, so docs-only pushes skip even without `[skip ci]`. This is a dashboard setting, not in the repo.
 
 ## Where things are
 
@@ -96,6 +97,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 | `docs/IMPROVEMENTS.md` | The 22-finding review: what's fixed, what's open |
 | `docs/history/` | Old snapshots, kept for history only |
 | `google-sheet/SETUP.md` | Click-by-click Google Sheet setup and updates |
+| `google-sheet/StartFresh.gs` | One-time reset: emails a backup, then empties Entries, Material Use and Sales. Pasted into Apps Script by hand, run once, then removed |
 | `WEBSITE-AND-PHONES.md` | Cloudflare and installing on phones |
 | `docs/LOGIN-AND-ROLES.md` | Logins, roles, invites: the rules and where they live in the code |
 | `dev_server.py` | Local server on :8080 with a mock sheet at `/mock-sheet` (key `test-key`; workers PIN `1111`/`2222`, Admin `123456`) |

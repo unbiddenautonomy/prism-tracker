@@ -728,4 +728,23 @@ check('and an admin invite is shown', /Admin invite code: \d{6}/.test(oldMsg));
 check('an old phone keeps syncing right after the update', post({ key: 'old-key-123456789', action: 'sync', phone: 'Phone A', worker: 'Son', entries: [] }).ok);
 __ss.sheets = keepSs;
 
+// Start from scratch (StartFresh.gs): history goes, set-up stays, and a backup comes first.
+var keepNames = ['Materials', 'Recipes', 'Categories', 'Users', 'Phones', 'Prices', 'Customers', 'Customer Prices'];
+var keepBefore = JSON.stringify(keepNames.map(rows));
+check('there is history to delete', rows('Entries').length > 0 && rows('Material Use').length > 0 && rows('Sales').length > 0);
+var realSend = MailApp.sendEmail;
+var entriesBefore = rows('Entries').length;
+MailApp.sendEmail = function () { throw new Error('mail down'); };
+var freshErr = '';
+try { startFresh(); } catch (e) { freshErr = e.message; }
+MailApp.sendEmail = realSend;
+check('no backup email, nothing deleted', freshErr === 'mail down' && rows('Entries').length === entriesBefore, freshErr);
+var freshMail = __mail.length;
+startFresh();
+check('start fresh emails a backup first', __mail.length === freshMail + 1 && __mail[freshMail].attachments.length > 0, __mail.length - freshMail);
+check('start fresh empties the history', ['Entries', 'Material Use', 'Sales'].every(function (n) { return rows(n).length === 0; }));
+check('start fresh keeps the set-up', JSON.stringify(keepNames.map(rows)) === keepBefore);
+check('stock is not counted yet', rows('Stock').length > 0 && rows('Stock').every(function (r) { return r[2] === 'not counted yet' && r[7] === ''; }), rows('Stock')[0]);
+check('start fresh is safe to run again', startFresh().join().indexOf('Entries: 0') === 0);
+
 console.log(__fails ? ('\n' + __fails + ' FAILED') : '\nALL PASSED');

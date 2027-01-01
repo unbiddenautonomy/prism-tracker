@@ -133,6 +133,16 @@ If something in the Recipes tab is wrong (text instead of a number, a column cod
 - at the top of the daily email
 - on the phone under **⚙ Settings → Recipes**
 
+## Starting from scratch (deletes the history)
+
+Deletes every batch, waste, stock and sales entry. Keeps materials, recipes, people, phones, settings, prices and customers. A backup is emailed first; if that fails, nothing is deleted.
+
+1. In Apps Script, click **+** next to **Files** → **Script**, and paste [StartFresh.gs](StartFresh.gs) over what is there. **Save**.
+2. Choose **startFresh** next to **Run**, and click **Run**. The Execution log says how many rows were deleted.
+3. Delete that file from Apps Script again. No new deployment is needed.
+4. On each admin phone: **Settings → Delete all entries on this phone**. Other phones drop sent entries by themselves after about two months, and never send them again unless someone changes one.
+5. Count the stock and add it again in the app: every material is back to "not counted yet".
+
 ## Updating the script later
 
 When you get a new `Code.gs`:
