@@ -8,6 +8,7 @@ const KEYS = {
   settings: 'prism.settings.v1',
   sheetConfig: 'prism.sheetConfig.v1',
   stock: 'prism.stock.v1',
+  planning: 'prism.planning.v1', // admin: the sheet's last plan, forecast and waste cost
   sales: 'prism.sales.v1', // { customers: [names], units: { product: unit } } – never a price
   session: 'prism.session.v1', // { token, user: { id, name, name_hi, role, pinLength }, pinCheck, at }
 };
@@ -126,6 +127,7 @@ export function clearSheetConfig() {
   sheetCfg = null;
   try {
     localStorage.removeItem(KEYS.stock);
+    localStorage.removeItem(KEYS.planning);
     localStorage.removeItem(KEYS.sheetConfig);
   } catch (e) {
     /* ignore */
@@ -138,6 +140,21 @@ export function clearSheetConfig() {
 export function getStockCache() {
   const c = read(KEYS.stock, null);
   return c && Array.isArray(c.stock) ? c : null;
+}
+
+// ---- Planning (admin) ----
+// The Sheet's last answer for the Planning screens, so they open at once and offline.
+
+export function getPlanningCache() {
+  const c = read(KEYS.planning, null);
+  return c && c.data && c.data.plan ? c : null;
+}
+
+export function setPlanningCache(data) {
+  if (!data || !data.plan) return;
+  const keep = {};
+  ['today', 'stock', 'plan', 'forecast', 'losses', 'alerts'].forEach((k) => (keep[k] = data[k]));
+  write(KEYS.planning, { data: keep, at: new Date().toISOString() });
 }
 
 // Customer names and the unit each product is sold in, from the sheet (sales and admin logins).
@@ -227,6 +244,7 @@ export function clearSession() {
   try {
     localStorage.removeItem(KEYS.session);
     localStorage.removeItem(KEYS.stock);
+    localStorage.removeItem(KEYS.planning);
     localStorage.removeItem(KEYS.sales);
   } catch (e) {
     /* ignore */

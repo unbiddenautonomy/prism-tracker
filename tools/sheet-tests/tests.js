@@ -28,7 +28,7 @@ var adminCode = (/Admin invite code: (\d{6})/.exec(setupMsg) || [])[1];
 check('setup hands out an admin invite code', !!adminCode, setupMsg);
 check('hourly + weekly triggers', __triggers.length === 2 && __triggers.some(function (t) { return t.fn === 'hourlyCheck'; }) && __triggers.some(function (t) { return t.fn === 'weeklyBackup'; }), __triggers.map(function (t) { return t.fn; }));
 var setupMsg2 = setup(); // running again must not duplicate anything
-check('setup is safe to re-run', rows('Materials').length === 9 && rows('Recipes').length === 3 && __triggers.length === 2 && rows('Settings').length === 7, [rows('Settings').length, __triggers.length]);
+check('setup is safe to re-run', rows('Materials').length === 9 && rows('Recipes').length === 3 && __triggers.length === 2 && rows('Settings').length === SETTING_ROWS.length, [rows('Settings').length, __triggers.length]);
 
 var seeded = readConfig_().products;
 check('sample products seeded with recipes',
@@ -272,6 +272,79 @@ check('deleting a stock entry undoes it', stockOf(stockNow_(), 'S2').left === 59
 // stock + report actions, daily email
 var stockRes = post({ key: s.key, token: adminTok, action: 'stock' });
 check('stock action', stockRes.ok && stockOf(stockRes.stock, 'S2').left === 59 && stockRes.today === today, stockRes);
+
+// stock planning: days left, safety stock, reorder point, order size
+check('z for 95% / 99% service', Math.abs(zForService(95) - 1.6449) < 0.001 && Math.abs(zForService(99) - 2.3263) < 0.001, [zForService(95), zForService(99)]);
+var pe = [];
+for (var pi = 1; pi <= 30; pi++) pe.push({ date: addDays('2026-11-01', pi - 1), type: 'production', batches: 1, lines: [{ material: 'Y1', qty: pi % 2 ? 10 : 20, unit: 'kg' }] });
+pe.push({ date: '2026-10-20', time: '08:00', type: 'stock', move: 'in', lines: [{ material: 'Y1', qty: 1000, unit: 'kg' }] });
+var pst = computeStock(pe, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-01');
+var pl = planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 10 } }).rows.Y1;
+check('plan: average use 15 a day, 36.6 days left', pl.avgDaily === 15 && pl.daysLeft === 36.6, pl);
+check('plan: reorder point = 15 x 10 + 1.645 x s x sqrt(10)', pl.reorderPoint === 176.5 && pl.safetyStock === 26.5, pl);
+check('plan: order size = sqrt(2 x 5475 x 500 / 25)', pl.orderQty === 468, pl.orderQty);
+check('plan: untyped values are marked demo, typed ones not', pl.demo.join() === 'orderCost,unitCost' && pl.leadTime === 10, pl.demo);
+check('plan: nothing used = no days left and no order size', planStock(pst, [], '2026-12-01', {}, {}).rows.Y1.daysLeft === null && planStock(pst, [], '2026-12-01', {}, {}).rows.Y1.orderQty === 0);
+check('the plain stock action stays light (no plan)', !stockRes.plan && !stockRes.forecast);
+var planRes = post({ key: s.key, token: adminTok, action: 'planning' });
+check('planning action carries the plan', planRes.ok && planRes.plan && planRes.plan.rows.S2 && planRes.plan.settings.serviceLevel === 95 && planRes.plan.rows.S2.demo.indexOf('leadTime') >= 0, planRes.plan && planRes.plan.settings);
+check('planning action carries the forecast and waste cost', planRes.forecast && planRes.forecast.days.length === 30 && planRes.losses && planRes.losses.months.length === 12 && planRes.losses.windows['30'], planRes.forecast && planRes.forecast.days.length);
+
+// forecast: two Mondays of 3 batches of Y111 (2 kg Y1 each), Sundays off
+var fcfg = { products: [{ name: 'Y111', recipe: { Y1: 2 } }], materials: [{ code: 'Y1', unit: 'kg' }] };
+var fe = [{ date: '2026-11-30', type: 'production', product: 'Y111', batches: 3, lines: [{ material: 'Y1', qty: 6, unit: 'kg' }] },
+  { date: '2026-12-07', type: 'production', product: 'Y111', batches: 3, lines: [{ material: 'Y1', qty: 6, unit: 'kg' }] },
+  { date: '2026-11-25', time: '08:00', type: 'stock', move: 'in', lines: [{ material: 'Y1', qty: 20, unit: 'kg' }] }];
+var fst = computeStock(fe, fcfg, '2026-12-09');
+var fpl = planStock(fst, fe, '2026-12-09', {}, { Y1: { leadTime: 3 } });
+var fc = forecastNeeds(fe, fcfg, fst, fpl, '2026-12-09', { weeks: 2, horizon: 30 });
+check('forecast: Mondays only, 3 batches each', fc.products[0].name === 'Y111' && fc.perDay.filter(function (v) { return v > 0; }).length === 4 && fc.perDay[4] === 3 && fc.totalNext === 12, fc.perDay);
+var fy1 = fc.materials.filter(function (m) { return m.code === 'Y1'; })[0];
+check('forecast: 24 kg Y1 needed, 8 left, runs out the 2nd Monday, order 3 days before', fy1.need === 24 && fy1.left === 8 && fy1.shortfall === 16 && fy1.runOut === '2026-12-21' && fy1.orderBy === '2026-12-18' && fy1.status === 'later', fy1);
+check('forecast: a material nobody uses is "none"', forecastNeeds(fe, { products: [], materials: [{ code: 'Y1' }] }, fst, fpl, '2026-12-09', {}).materials[0].status === 'none');
+
+// most important materials (ABC)
+var ab = abcRank({ rows: { A1: { unit: 'kg', yearlyUse: 1000, unitCost: 80, demo: [] }, B1: { unit: 'kg', yearlyUse: 100, unitCost: 100, demo: ['unitCost'] }, C1: { unit: 'kg', yearlyUse: 10, unitCost: 10, demo: [] }, Z1: { unit: 'kg', yearlyUse: 0, unitCost: 10, demo: [] } } });
+check('ABC: 80% of the money is A, next B, rest C', ab.rows.map(function (r) { return r.code + r.cls; }).join() === 'A1A,B1B,C1C,Z1C' && ab.total === 90100 && ab.rows[1].demoCost, ab.rows);
+
+// waste cost
+var we = [{ date: '2026-12-08', type: 'waste', reason: 'spill', worker: 'Son', material: 'S1', lines: [{ material: 'S1', qty: 2, unit: 'kg' }] },
+  { date: '2026-12-01', type: 'production', product: 'Y111', batches: 1, lines: [{ material: 'S1', qty: 8, unit: 'kg' }] },
+  { date: '2026-06-01', type: 'waste', reason: 'failed', worker: 'Son', product: 'Y111', batches: 1, lines: [{ material: 'S1', qty: 4, unit: 'kg' }] }];
+var wl = wasteLosses(we, {}, { rows: { S1: { unitCost: 50 } } }, '2026-12-09');
+check('waste cost: last 30 days = 2 kg x 50', wl.windows['30'].cost === 100 && wl.windows['30'].materials[0].rate === 20 && wl.windows['30'].reasons[0].reason === 'spill', wl.windows['30']);
+check('waste cost: a year counts the June batch too, and its month', wl.windows['365'].cost === 300 && wl.windows['365'].spoiled === 1 && wl.months[11].cost === 100 && wl.months[5].key === '2026-06' && wl.months[5].cost === 200, wl.months);
+// smart alerts
+var al = spotAlerts(pe, pst, planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 40 } }), null, '2026-12-01');
+check('alerts: order now, never counted, no price; most urgent first', al.map(function (a) { return a.kind; }).join() === 'orderNow,countNever,noPrice' && al[0].code === 'Y1' && al[0].go === 'reorder/Y1' && al[0].level === 'bad' && al[0].left === pst[0].left && al[2].codes === 'Y1', al);
+check('alerts: nothing to order with a short delivery time', spotAlerts(pe, pst, planStock(pst, pe, '2026-12-01', {}, { Y1: { leadTime: 3 } }), null, '2026-12-01').filter(function (a) { return a.code; }).length === 0);
+var outE = pe.slice(0, 30).concat([{ date: '2026-10-20', time: '08:00', type: 'stock', move: 'in', lines: [{ material: 'Y1', qty: 450, unit: 'kg' }] }]);
+var outSt = computeStock(outE, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-01');
+var outAl = spotAlerts(outE, outSt, planStock(outSt, outE, '2026-12-01', {}, {}), null, '2026-12-01');
+check('alerts: out of stock says how much to order', outAl[0].kind === 'out' && outAl[0].qty > 0, outAl[0]);
+var ae = [];
+for (var ad = '2026-07-01'; ad <= '2026-12-22'; ad = addDays(ad, 1)) ae.push({ date: ad, type: 'production', product: 'Y111', batches: 1, worker: ae.length % 2 ? 'Ravi' : 'Asha', lines: [{ material: 'Y1', qty: 10, unit: 'kg' }] });
+for (var aw = '2026-07-05'; aw <= '2026-11-30'; aw = addDays(aw, 10)) ae.push({ date: aw, type: 'waste', reason: 'spill', worker: 'Asha', material: 'Y1', lines: [{ material: 'Y1', qty: 1, unit: 'kg' }] });
+['2026-12-05', '2026-12-10', '2026-12-15'].forEach(function (d) { ae.push({ date: d, type: 'waste', reason: 'spill', worker: 'Ravi', material: 'Y1', lines: [{ material: 'Y1', qty: 4, unit: 'kg' }] }); });
+ae.push({ date: '2026-11-15', time: '09:00', type: 'stock', move: 'in', entered: 'Stock count: 5000 kg counted, app had 0', lines: [{ material: 'Y1', qty: 5000, unit: 'kg' }] });
+var aSt = computeStock(ae, { materials: [{ code: 'Y1', unit: 'kg' }] }, '2026-12-30');
+var al2 = spotAlerts(ae, aSt, planStock(aSt, ae, '2026-12-30', {}, {}), null, '2026-12-30');
+check('alerts: waste up, fewer batches, one person\'s waste, count due, no price', al2.map(function (a) { return a.kind; }).join() === 'wasteUp,batchesDown,workerWaste,countDue,noPrice', al2);
+check('alerts: Y1 waste 5.2% against 1% usual', al2[0].code === 'Y1' && al2[0].now === 5.2 && al2[0].usual === 1, al2[0]);
+check('alerts: no batches in 7 days, usually 7', al2[1].now === 0 && al2[1].usual === 7 && al2[1].go === 'report', al2[1]);
+check('alerts: Ravi wasted 9.8%, everyone else 0%', al2[2].name === 'Ravi' && al2[2].now === 9.8 && al2[2].others === 0, al2[2]);
+check('alerts: last count 45 days ago', al2[3].days === 45 && al2[3].last === '2026-11-15', al2[3]);
+check('planning action carries the alerts', Array.isArray(planRes.alerts), planRes.alerts);
+var sp = post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 99, leadTime: 5 } });
+check('global planning saved in Settings', sp.ok && readSettings_() && sp.plan.settings.serviceLevel === 99 && sp.plan.settings.leadTime === 5 && sp.plan.raw.serviceLevel === '99', sp.plan && sp.plan.settings);
+check('a service level of 100% is refused', post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: 100 } }).error === 'bad-number');
+var spm = post({ key: s.key, token: adminTok, action: 'savePlanning', material: 'S2', leadTime: 12, orderCost: 800 });
+var mHead = sheet('Materials').getRange(1, 1, 1, sheet('Materials').getLastColumn()).getValues()[0];
+check('a material\'s own lead time goes in new Materials columns', spm.ok && mHead.indexOf('Lead time (days)') >= 9 && mHead.indexOf('Order cost') >= 9 && spm.plan.rows.S2.leadTime === 12 && spm.plan.rows.S2.orderCost === 800 && spm.plan.own.S2.leadTime === '12', mHead);
+check('other materials keep the global lead time', spm.plan.rows.S1.leadTime === 5);
+check('phones still read the Materials tab after the new columns', readConfig_().materials.length === 9 && readConfig_().warnings.filter(function (w) { return w.indexOf('Materials') === 0; }).length === 0, readConfig_().warnings);
+check('clearing a material value goes back to the global one', post({ key: s.key, token: adminTok, action: 'savePlanning', material: 'S2', leadTime: '' }).plan.rows.S2.leadTime === 5);
+post({ key: s.key, token: adminTok, action: 'savePlanning', global: { serviceLevel: '', leadTime: '' } });
 var repRes = post({ key: s.key, token: adminTok, action: 'report', day: today });
 check('report action includes stock', repRes.ok && stockOf(repRes.stock, 'S2').left === 59);
 sendReportNow();
@@ -505,6 +578,8 @@ check('the login screen now lists the worker', post({ key: s.key, action: 'hello
 ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'].forEach(function (a) {
   check('a worker cannot ' + a, as(wTok, { action: a, name: 'X', id: 'u1', material: 'S2', value: 1, recipe: { S1: 1 } }).error === 'admin-only');
 });
+check('a worker cannot see planning', as(wTok, { action: 'planning' }).error === 'admin-only');
+check('a worker cannot change planning', as(wTok, { action: 'savePlanning', global: { leadTime: 1 } }).error === 'admin-only');
 ['month', 'year'].forEach(function (period) {
   var r = as(wTok, { action: 'report', period: period, periodKey: period === 'year' ? today.slice(0, 4) : today.slice(0, 7) });
   check('a worker cannot see the ' + period + ' report', r.error === 'admin-only' && !r.report, r);

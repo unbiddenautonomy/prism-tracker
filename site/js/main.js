@@ -19,6 +19,13 @@ import { stockScreen } from './screens/stock.js';
 import { recipesScreen } from './screens/recipes.js';
 import { salePickScreen, saleQtyScreen, salesLogScreen } from './screens/sale.js';
 import { pricesScreen, clearPrices } from './screens/prices.js';
+import { planningScreen, planSettingsScreen } from './screens/planning.js';
+import { reorderScreen } from './screens/reorder.js';
+import { forecastScreen } from './screens/forecast.js';
+import { priorityScreen } from './screens/priority.js';
+import { lossesScreen } from './screens/losses.js';
+import { countScreen } from './screens/count.js';
+import { alertsScreen } from './screens/alerts.js';
 
 const ROUTES = {
   home: () => homeScreen(),
@@ -40,13 +47,23 @@ const ROUTES = {
   sale: (a) => (a[0] === 'qty' ? saleQtyScreen() : salePickScreen()),
   saleslog: () => salesLogScreen(),
   prices: (a) => pricesScreen(a),
+  // Planning (admin): each tool on its own screen, apart from the everyday ones.
+  planning: () => planningScreen(),
+  plansettings: () => planSettingsScreen(),
+  reorder: (a) => reorderScreen(a),
+  forecast: () => forecastScreen(),
+  priority: () => priorityScreen(),
+  losses: () => lossesScreen(),
+  count: () => countScreen(),
+  alerts: () => alertsScreen(),
 };
 
 // Screens that need no login, and screens only an admin may open.
 const BEFORE_LOGIN = ['connect', 'who', 'join'];
-const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'];
+const PLANNING = ['planning', 'plansettings', 'alerts', 'reorder', 'forecast', 'priority', 'losses', 'count'];
+const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'].concat(PLANNING);
 // Of those, the ones that ask for the admin's PIN again after a while.
-const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'];
+const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'].concat(PLANNING);
 // Screens for logging batches and waste: not for a sales login.
 const PRODUCTION_ONLY = ['production', 'waste', 'log'];
 // Screens for recording sales: not for a production login.

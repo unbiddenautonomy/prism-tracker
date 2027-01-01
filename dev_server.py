@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.5.1")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.6.0")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -156,7 +156,11 @@ def demo_people():
     workers = [{"id": "u%d" % (i + 1), "name": n, "name_hi": "", "role": "worker", "pin": ("1111", "2222")[i]} for i, n in enumerate(names)]
     return workers + DEMO_PEOPLE
 PIN_LENGTH = {"worker": 4, "sales": 4, "admin": 6}
-ADMIN_ACTIONS = {"report", "stock", "setLowStock", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
+# Stock planning values the admin can type (the maths runs in the app: planStock() etc.).
+PLAN_KEYS = ("serviceLevel", "holdingPct", "historyDays", "leadTime", "orderCost", "unitCost")
+
+
+ADMIN_ACTIONS = {"report", "stock", "setLowStock", "planning", "savePlanning", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
 
 
 def people(db):
@@ -533,6 +537,48 @@ def handle_mock(req):
         entries = [e for e in db["entries"].values() if str(e.get("date", "")).startswith(month)]
         stock = compute_stock(list(db["entries"].values()), cfg, day)
         return {"ok": True, "entries": entries, "phones": list(db["phones"].values()), "config": cfg, "stock": stock, "today": datetime.date.today().isoformat()}
+    if action == "savePlanning":
+        db = load_db()
+        db.setdefault("plan", {"global": {}, "materials": {}})
+        def num(v):
+            if v in ("", None):
+                return ""
+            try:
+                n = float(v)
+            except (TypeError, ValueError):
+                return None
+            return None if n < 0 else n
+        for k, v in (req.get("global") or {}).items():
+            if k in PLAN_KEYS:
+                n = num(v)
+                if n is None or (k == "serviceLevel" and n != "" and not 50 <= n < 100):
+                    return {"ok": False, "error": "bad-number"}
+                db["plan"]["global"][k] = "" if n == "" else str(n).rstrip("0").rstrip(".")
+        if req.get("material"):
+            own = db["plan"]["materials"].setdefault(req["material"], {})
+            for k in ("leadTime", "orderCost"):
+                if k in req:
+                    n = num(req[k])
+                    if n is None:
+                        return {"ok": False, "error": "bad-number"}
+                    own[k] = "" if n == "" else str(n).rstrip("0").rstrip(".")
+        save_db(db)
+        action = "planning"
+    if action == "planning":
+        # The real Sheet sends the worked-out plan; this mock sends the entries and the
+        # typed values, and the app works it out with the same code (planning-data.js).
+        db = load_db()
+        cfg = sheet_config(db)
+        today = datetime.date.today().isoformat()
+        plan = db.get("plan") or {"global": {}, "materials": {}}
+        prices = (db.get("prices") or {}).get("material", {})
+        own = {}
+        for m in cfg.get("materials", []):
+            mine = plan["materials"].get(m["code"], {})
+            own[m["code"]] = {"leadTime": mine.get("leadTime", ""), "orderCost": mine.get("orderCost", ""),
+                              "unitCost": (prices.get(m["code"]) or {}).get("cost", "")}
+        return {"ok": True, "today": today, "config": cfg, "stock": compute_stock(list(db["entries"].values()), cfg, today),
+                "entries": list(db["entries"].values()), "planRaw": {k: plan["global"].get(k, "") for k in PLAN_KEYS}, "planOwn": own}
     if action == "stock":
         db = load_db()
         cfg = sheet_config(db)

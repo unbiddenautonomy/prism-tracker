@@ -31,6 +31,16 @@ export function openReport() {
   nav.go('report');
 }
 
+// From the search box: a day ('YYYY-MM-DD'), month ('YYYY-MM') or year ('YYYY').
+export function openReportAt(m, key) {
+  const today = localYmd();
+  mode = m === 'month' || m === 'year' ? m : 'day';
+  day = mode === 'day' ? key : today;
+  monthKey = mode === 'month' ? key : day.slice(0, 7);
+  yearKey = mode === 'year' ? key : day.slice(0, 4);
+  nav.go('report');
+}
+
 // From a chart column: show that day, or that month.
 function openDay(ymd) {
   day = ymd;

@@ -751,6 +751,499 @@ function computeStock(entries, config, date) {
   });
 }
 
+// ---- Stock planning (days left, safety stock, reorder point, order size) ----
+// Standard inventory formulas, worked out from what the factory really used:
+//   average daily use d and its spread s over the last `historyDays` days
+//   days left       = stock left / d
+//   safety stock    = z * s * sqrt(L)            (z from the service level, L = lead time in days)
+//   reorder point   = d * L + safety stock       (order when stock falls to this)
+//   order size (EOQ)= sqrt(2 * D * S / H)        (D = use a year, S = cost of one order,
+//                                                 H = cost to keep one unit a year = cost per unit * holding %)
+// Values nobody has typed in yet use these demo defaults, and are marked as such.
+const PLAN_DEFAULTS = { serviceLevel: 95, holdingPct: 25, historyDays: 60, leadTime: 7, orderCost: 500, unitCost: 100 };
+
+// z for a service level in % (inverse normal, Acklam's approximation; good to ~1e-9).
+function zForService(pct) {
+  const p = Math.min(0.9999, Math.max(0.5, Number(pct) / 100 || 0.95));
+  const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
+  const b = [-54.47609879822406, 161.5858368580409, -155.6989798598866, 66.80131188771972, -13.28068155288572];
+  const c = [-0.007784894002430293, -0.3223964580411365, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [0.007784695709041462, 0.3224671290700398, 2.445134137142996, 3.754408661907416];
+  if (p > 0.97575) {
+    const q = Math.sqrt(-2 * Math.log(1 - p));
+    return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  const q = p - 0.5;
+  const r = q * q;
+  return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+}
+
+const planRound1 = (x) => Math.round(x * 10) / 10;
+
+function posNum(v) {
+  const n = Number(v);
+  return v === '' || v == null || isNaN(n) || n < 0 ? null : n;
+}
+
+// Global planning settings with the defaults filled in. `typed` lists what was set.
+function planSettings(raw) {
+  const out = { typed: [] };
+  Object.keys(PLAN_DEFAULTS).forEach((k) => {
+    const v = posNum(raw && raw[k]);
+    const ok = v != null && v > 0 && !(k === 'serviceLevel' && (v < 50 || v >= 100));
+    out[k] = ok ? v : PLAN_DEFAULTS[k];
+    if (ok) out.typed.push(k);
+  });
+  out.historyDays = Math.min(365, Math.max(7, Math.round(out.historyDays)));
+  return out;
+}
+
+// stock: rows from computeStock. entries: every entry. today: 'YYYY-MM-DD'.
+// settings: global ({ serviceLevel, holdingPct, historyDays, leadTime, orderCost, unitCost }).
+// perMaterial: { code: { leadTime, orderCost, unitCost } } ('' = use the global value).
+// Returns { settings, z, from, to, rows: { code: {...} } }.
+function planStock(stock, entries, today, settings, perMaterial) {
+  const g = planSettings(settings);
+  const z = zForService(g.serviceLevel);
+  const to = addDays(today, -1); // whole days only: today isn't over yet
+  let from = addDays(today, -g.historyDays);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= to);
+  // A new sheet: count from its first batch or waste, not from days nobody worked.
+  let first = '';
+  live.forEach((e) => {
+    if ((e.type === 'production' || e.type === 'waste') && (!first || e.date < first)) first = e.date;
+  });
+  if (first && first > from) from = first;
+  const days = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
+  const index = {};
+  days.forEach((d, i) => (index[d] = i));
+  const use = {};
+  live.forEach((e) => {
+    const field = stockField(e);
+    if (field !== 'used' && field !== 'wasted') return;
+    const i = index[e.date];
+    if (i == null) return;
+    (Array.isArray(e.lines) ? e.lines : []).forEach((l) => {
+      if (!l || !l.material) return;
+      const arr = use[l.material] || (use[l.material] = days.map(() => 0));
+      arr[i] += Number(l.qty) || 0;
+    });
+  });
+  const rows = {};
+  (stock || []).forEach((r) => {
+    const own = (perMaterial && perMaterial[r.code]) || {};
+    const demo = [];
+    const pick = (k) => {
+      const v = posNum(own[k]);
+      if (v != null && v > 0) return v;
+      if (g.typed.indexOf(k) < 0) demo.push(k);
+      return g[k];
+    };
+    const leadTime = pick('leadTime');
+    const orderCost = pick('orderCost');
+    const unitCost = pick('unitCost');
+    const arr = use[r.code] || days.map(() => 0);
+    const n = arr.length;
+    const mean = n ? arr.reduce((a, b) => a + b, 0) / n : 0;
+    const sd = n > 1 ? Math.sqrt(arr.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (n - 1)) : 0;
+    const yearly = mean * 365;
+    const holding = (unitCost * g.holdingPct) / 100;
+    const safety = z * sd * Math.sqrt(leadTime);
+    rows[r.code] = {
+      code: r.code,
+      unit: r.unit,
+      days: n,
+      avgDaily: planRound1(mean),
+      sdDaily: planRound1(sd),
+      daysLeft: r.tracked && mean > 0 ? Math.max(0, Math.floor((r.left / mean) * 10) / 10) : null,
+      leadTime,
+      orderCost,
+      unitCost,
+      safetyStock: planRound1(safety),
+      reorderPoint: planRound1(mean * leadTime + safety),
+      orderQty: yearly > 0 && holding > 0 ? planRound1(Math.sqrt((2 * yearly * orderCost) / holding)) : 0,
+      yearlyUse: planRound1(yearly),
+      demo,
+    };
+  });
+  return { settings: g, z: Math.round(z * 100) / 100, from, to, days: days.length, rows };
+}
+
+// ---- Next month: production forecast and the raw material it needs ----
+// Each product's batches are forecast per weekday: the average of the same weekday over
+// the last `weeks` weeks (so a Sunday off stays off). Raw material needed = forecast
+// batches x today's recipe, plus the usual waste share. Stock is run down day by day to
+// find when each material runs out, and "order by" = that day - delivery days.
+// opts: { weeks: 8, horizon: 30 }
+function forecastNeeds(entries, config, stock, plan, today, opts) {
+  const o = opts || {};
+  const weeks = Math.max(2, Math.min(26, Number(o.weeks) || 8));
+  const horizon = Math.max(7, Math.min(90, Number(o.horizon) || 30));
+  const to = addDays(today, -1);
+  let from = addDays(today, -weeks * 7);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= to);
+  let first = '';
+  live.forEach((e) => {
+    if (e.type === 'production' && (!first || e.date < first)) first = e.date;
+  });
+  if (first && first > from) from = first;
+  const dow = (ymd) => {
+    const p = ymd.split('-').map(Number);
+    return new Date(Date.UTC(p[0], p[1] - 1, p[2])).getUTCDay();
+  };
+  const seen = [0, 0, 0, 0, 0, 0, 0]; // how many of each weekday the window has
+  for (let d = from; d <= to; d = addDays(d, 1)) seen[dow(d)] += 1;
+  const lastFrom = addDays(today, -horizon);
+  const prods = {};
+  const order = [];
+  const prodOf = (name) => {
+    if (!prods[name]) {
+      prods[name] = { name, color: productColor(config, name), byDow: [0, 0, 0, 0, 0, 0, 0], last: 0 };
+      order.push(name);
+    }
+    return prods[name];
+  };
+  ((config && config.products) || []).forEach((p) => prodOf(p.name));
+  const used = {};
+  const wasted = {};
+  live.forEach((e) => {
+    if (e.date < from) return;
+    const lines = Array.isArray(e.lines) ? e.lines : [];
+    if (e.type === 'production') {
+      const b = Number(e.batches) || 0;
+      const p = prodOf(e.product || '?');
+      p.byDow[dow(e.date)] += b;
+      if (e.date >= lastFrom) p.last += b;
+      lines.forEach((l) => l && l.material && (used[l.material] = (used[l.material] || 0) + (Number(l.qty) || 0)));
+    } else if (e.type === 'waste' && wasteUsesRaw(e)) {
+      lines.forEach((l) => l && l.material && (wasted[l.material] = (wasted[l.material] || 0) + (Number(l.qty) || 0)));
+    }
+  });
+  const days = [];
+  for (let i = 1; i <= horizon; i++) days.push(addDays(today, i));
+  const recipeOf = {};
+  ((config && config.products) || []).forEach((p) => (recipeOf[p.name] = p.recipe || {}));
+  const needByDay = {};
+  const totalByDay = days.map(() => 0);
+  const products = order.map((name) => {
+    const p = prods[name];
+    const perDow = p.byDow.map((v, i) => (seen[i] ? v / seen[i] : 0));
+    const perDay = days.map((d) => perDow[dow(d)]);
+    perDay.forEach((v, i) => {
+      totalByDay[i] += v;
+      const recipe = recipeOf[name] || {};
+      Object.keys(recipe).forEach((code) => {
+        const arr = needByDay[code] || (needByDay[code] = days.map(() => 0));
+        arr[i] += v * (Number(recipe[code]) || 0);
+      });
+    });
+    const next = perDay.reduce((a, b) => a + b, 0);
+    return { name, color: p.color, next: Math.round(next * 10) / 10, last: Math.round(p.last * 10) / 10 };
+  }).filter((p) => p.next > 0 || p.last > 0).sort((a, b) => b.next - a.next);
+  const materials = (stock || []).map((r) => {
+    const share = used[r.code] ? (wasted[r.code] || 0) / used[r.code] : 0;
+    const daily = (needByDay[r.code] || days.map(() => 0)).map((v) => v * (1 + share));
+    const need = daily.reduce((a, b) => a + b, 0);
+    const lead = plan && plan.rows && plan.rows[r.code] ? plan.rows[r.code].leadTime : PLAN_DEFAULTS.leadTime;
+    let runOut = '';
+    if (r.tracked && need > 0) {
+      let left = r.left;
+      for (let i = 0; i < days.length; i++) {
+        left -= daily[i];
+        if (left < 0) {
+          runOut = days[i];
+          break;
+        }
+      }
+      if (r.left <= 0) runOut = today;
+    }
+    const orderBy = runOut ? addDays(runOut, -Math.ceil(lead)) : '';
+    const status = !need ? 'none' : !r.tracked ? 'unknown' : !runOut ? 'ok' : orderBy <= today ? 'now' : orderBy <= addDays(today, 7) ? 'soon' : 'later';
+    return {
+      code: r.code,
+      unit: r.unit,
+      color: r.color,
+      tracked: r.tracked,
+      left: r.left,
+      need: Math.round(need * 10) / 10,
+      shortfall: r.tracked ? Math.max(0, Math.round((need - r.left) * 10) / 10) : 0,
+      wasteShare: Math.round(share * 1000) / 10,
+      runOut,
+      orderBy: orderBy && orderBy < today ? today : orderBy,
+      leadTime: lead,
+      status,
+    };
+  });
+  const rank = { now: 0, soon: 1, later: 2, unknown: 3, ok: 4, none: 5 };
+  materials.sort((a, b) => rank[a.status] - rank[b.status] || (a.runOut || '9').localeCompare(b.runOut || '9') || b.need - a.need);
+  const totalNext = totalByDay.reduce((a, b) => a + b, 0);
+  return {
+    from,
+    to,
+    weeks,
+    horizon,
+    days,
+    perDay: totalByDay.map((v) => Math.round(v * 10) / 10),
+    totalNext: Math.round(totalNext * 10) / 10,
+    totalLast: Math.round(products.reduce((a, p) => a + p.last, 0) * 10) / 10,
+    products,
+    materials,
+  };
+}
+
+// ---- Most important materials (ABC) ----
+// Ranked by what a year of use costs. The few that make up 80% of the money are "A"
+// (watch closely), the next 15% "B", the rest "C".
+function abcRank(plan) {
+  const rows = Object.keys((plan && plan.rows) || {}).map((code) => {
+    const r = plan.rows[code];
+    return { code, unit: r.unit, yearlyUse: r.yearlyUse, unitCost: r.unitCost, value: Math.round(r.yearlyUse * r.unitCost), demoCost: r.demo.indexOf('unitCost') >= 0 };
+  });
+  rows.sort((a, b) => b.value - a.value);
+  const total = rows.reduce((a, r) => a + r.value, 0);
+  let cum = 0;
+  rows.forEach((r) => {
+    const before = total ? cum / total : 1;
+    cum += r.value;
+    r.share = total ? Math.round((r.value / total) * 1000) / 10 : 0;
+    r.cls = !r.value ? 'C' : before < 0.8 ? 'A' : before < 0.95 ? 'B' : 'C';
+  });
+  return { total, rows };
+}
+
+// ---- What waste costs ----
+// Cost of a waste entry = its raw material x cost per unit (from the plan). Totals for
+// the last 30, 90 and 365 days, and one bar per month for the last 12 months.
+function wasteLosses(entries, config, plan, today) {
+  const costOf = (code) => (plan && plan.rows && plan.rows[code] ? plan.rows[code].unitCost : PLAN_DEFAULTS.unitCost);
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= today);
+  const months = [];
+  for (let i = 11; i >= 0; i--) {
+    const p = today.slice(0, 7).split('-').map(Number);
+    const m = p[0] * 12 + (p[1] - 1) - i;
+    const mm = (m % 12) + 1;
+    months.push({ key: Math.floor(m / 12) + '-' + (mm < 10 ? '0' : '') + mm, cost: 0, count: 0 });
+  }
+  const monthAt = {};
+  months.forEach((m, i) => (monthAt[m.key] = i));
+  const windows = {};
+  [30, 90, 365].forEach((n) => {
+    windows[n] = { from: addDays(today, -(n - 1)), count: 0, cost: 0, spoiled: 0, mats: {}, reasons: {}, workers: {}, usedKg: {} };
+  });
+  const add = (obj, key, init) => obj[key] || (obj[key] = init);
+  live.forEach((e) => {
+    const lines = Array.isArray(e.lines) ? e.lines : [];
+    if (e.type === 'production') {
+      Object.keys(windows).forEach((n) => {
+        const w = windows[n];
+        if (e.date < w.from) return;
+        lines.forEach((l) => l && l.material && (w.usedKg[l.material] = (w.usedKg[l.material] || 0) + (Number(l.qty) || 0)));
+      });
+      return;
+    }
+    if (e.type !== 'waste') return;
+    let cost = 0;
+    lines.forEach((l) => {
+      if (l && l.material) cost += (Number(l.qty) || 0) * costOf(l.material);
+    });
+    const mi = monthAt[e.date.slice(0, 7)];
+    if (mi != null) {
+      months[mi].cost += cost;
+      months[mi].count += 1;
+    }
+    Object.keys(windows).forEach((n) => {
+      const w = windows[n];
+      if (e.date < w.from) return;
+      w.count += 1;
+      w.cost += cost;
+      if (!e.material) w.spoiled += Number(e.batches) || 0;
+      const rs = add(w.reasons, e.reason || 'other', { reason: e.reason || 'other', count: 0, cost: 0 });
+      rs.count += 1;
+      rs.cost += cost;
+      const wk = add(w.workers, e.worker || '?', { worker: e.worker || '?', count: 0, cost: 0 });
+      wk.count += 1;
+      wk.cost += cost;
+      lines.forEach((l) => {
+        if (!l || !l.material) return;
+        const q = Number(l.qty) || 0;
+        const m = add(w.mats, l.material, { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), kg: 0, cost: 0 });
+        m.kg += q;
+        m.cost += q * costOf(l.material);
+      });
+    });
+  });
+  const round = (x) => Math.round(x);
+  const out = { months: months.map((m) => ({ key: m.key, cost: round(m.cost), count: m.count })), windows: {} };
+  Object.keys(windows).forEach((n) => {
+    const w = windows[n];
+    const list = (obj) => Object.keys(obj).map((k) => obj[k]);
+    out.windows[n] = {
+      from: w.from,
+      count: w.count,
+      cost: round(w.cost),
+      spoiled: Math.round(w.spoiled * 10) / 10,
+      materials: list(w.mats).map((m) => {
+        const usedKg = w.usedKg[m.code] || 0;
+        return { code: m.code, unit: m.unit, color: m.color, kg: Math.round(m.kg * 10) / 10, cost: round(m.cost), rate: usedKg + m.kg > 0 ? Math.round((m.kg / (usedKg + m.kg)) * 1000) / 10 : 0 };
+      }).sort((a, b) => b.cost - a.cost),
+      reasons: list(w.reasons).map((r) => ({ reason: r.reason, count: r.count, cost: round(r.cost) })).sort((a, b) => b.cost - a.cost),
+      workers: list(w.workers).map((r) => ({ worker: r.worker, count: r.count, cost: round(r.cost) })).sort((a, b) => b.cost - a.cost),
+    };
+  });
+  return out;
+}
+
+// ---- Smart alerts (admin) ----
+// Where a material stands: 'now' (order now), 'soon' (order within a week of
+// delivery time), 'ok', 'idle' (not used lately) or 'unknown' (stock not tracked).
+function reorderStatus(row, p) {
+  if (!row || !row.tracked) return 'unknown';
+  if (!p || !(p.avgDaily > 0)) return 'idle';
+  if (row.left <= p.reorderPoint) return 'now';
+  if (p.daysLeft != null && p.daysLeft <= p.leadTime + 7) return 'soon';
+  return 'ok';
+}
+
+function ymdNum(ymd) {
+  const p = String(ymd).split('-').map(Number);
+  return Math.round(Date.UTC(p[0], p[1] - 1, p[2]) / 86400000);
+}
+
+// The app checks the numbers by itself and lists what needs a look, most urgent first.
+// No chat and no outside service: plain rules on the Sheet's own entries.
+// Each alert: { kind, level: 'bad'|'warn'|'info', go: screen to open, ...numbers for its sentence }.
+// The phone words it in its own language from the kind.
+function spotAlerts(entries, stock, plan, forecast, today) {
+  const out = [];
+  const rows = (plan && plan.rows) || {};
+  const r1 = (x) => Math.round(x * 10) / 10;
+  const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+  const fc = {};
+  ((forecast && forecast.materials) || []).forEach((m) => (fc[m.code] = m));
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && e.date <= today);
+  let first = '';
+  live.forEach((e) => {
+    if (!first || e.date < first) first = e.date;
+  });
+  const age = first ? ymdNum(today) - ymdNum(first) : 0; // days of history on the sheet
+
+  // 1. What to order. Same rules as the Reorder and Next 30 days screens.
+  (stock || []).forEach((r) => {
+    const p = rows[r.code];
+    const f = fc[r.code];
+    if (!r.tracked || !((p && p.avgDaily > 0) || (f && f.need > 0))) return;
+    const st = reorderStatus(r, p);
+    const go = 'reorder/' + r.code;
+    const days = p && p.daysLeft != null ? p.daysLeft : null;
+    const qty = p ? Math.round(p.orderQty) : 0;
+    if (r.left <= 0) {
+      out.push({ kind: 'out', level: 'bad', go, code: r.code, unit: r.unit, qty });
+    } else if (st === 'now' || (f && f.status === 'now')) {
+      out.push({ kind: 'orderNow', level: 'bad', go, code: r.code, unit: r.unit, left: r1(r.left), days, qty });
+    } else if (st === 'soon' || (f && f.status === 'soon')) {
+      // The earlier of: the day stock falls to the order point, and the forecast's "order by".
+      let date = p && p.avgDaily > 0 ? addDays(today, Math.max(0, Math.floor((r.left - p.reorderPoint) / p.avgDaily))) : '';
+      if (f && f.orderBy && (f.status === 'soon' || f.status === 'now') && (!date || f.orderBy < date)) date = f.orderBy;
+      out.push({ kind: 'orderSoon', level: 'warn', go, code: r.code, unit: r.unit, left: r1(r.left), days, date });
+    }
+  });
+
+  // 2. Used in recipes, but nobody has put in its stock, so no warning can come.
+  const blind = ((forecast && forecast.materials) || []).filter((m) => m.status === 'unknown').map((m) => m.code);
+  if (blind.length) out.push({ kind: 'notTracked', level: 'info', go: 'stock', n: blind.length, codes: blind.join(', ') });
+
+  // 3. Waste: the last 30 days against the 5 months before, per material and per worker.
+  const recentFrom = addDays(today, -29);
+  const beforeFrom = addDays(today, -179);
+  const mat = {};
+  const who = {};
+  const take = (obj, key) => obj[key] || (obj[key] = { used: 0, wasted: 0, usedBefore: 0, wastedBefore: 0, wasteLines: 0 });
+  live.forEach((e) => {
+    if (e.date < beforeFrom || (e.type !== 'production' && e.type !== 'waste')) return;
+    const recent = e.date >= recentFrom;
+    let kg = 0;
+    (Array.isArray(e.lines) ? e.lines : []).forEach((l) => {
+      if (!l || !l.material) return;
+      const q = Number(l.qty) || 0;
+      kg += q;
+      const m = take(mat, l.material);
+      if (e.type === 'production') recent ? (m.used += q) : (m.usedBefore += q);
+      else if (recent) {
+        m.wasted += q;
+        m.wasteLines += 1;
+      } else m.wastedBefore += q;
+    });
+    if (!recent || !e.worker) return;
+    const w = take(who, e.worker);
+    if (e.type === 'production') w.used += kg;
+    else {
+      w.wasted += kg;
+      w.wasteLines += 1;
+    }
+  });
+  if (age >= 60) {
+    Object.keys(mat).forEach((code) => {
+      const m = mat[code];
+      if (m.wasteLines < 2 || m.usedBefore + m.wastedBefore <= 0) return;
+      const now = pct(m.wasted, m.used + m.wasted);
+      const usual = pct(m.wastedBefore, m.usedBefore + m.wastedBefore);
+      if (usual > 0 ? now >= usual * 1.5 && now - usual >= 2 : now >= 3) out.push({ kind: 'wasteUp', level: 'warn', go: 'losses', code, now, usual });
+    });
+  }
+  const makers = Object.keys(who).filter((k) => who[k].used > 0);
+  if (makers.length >= 2) {
+    let used = 0;
+    let wasted = 0;
+    makers.forEach((k) => {
+      used += who[k].used;
+      wasted += who[k].wasted;
+    });
+    // Each person against everyone else who made batches.
+    makers.forEach((k) => {
+      const w = who[k];
+      const now = pct(w.wasted, w.used + w.wasted);
+      const others = pct(wasted - w.wasted, used - w.used + wasted - w.wasted);
+      if (w.wasteLines >= 3 && now >= others * 2 && now - others >= 3) out.push({ kind: 'workerWaste', level: 'info', go: 'losses', name: k, now, others });
+    });
+  }
+
+  // 4. Batches: the last 7 whole days against the 4 weeks before.
+  if (age >= 35) {
+    let now = 0;
+    let before = 0;
+    const weekFrom = addDays(today, -7);
+    const monthFrom = addDays(today, -35);
+    live.forEach((e) => {
+      if (e.type !== 'production' || e.date >= today || e.date < monthFrom) return;
+      if (e.date >= weekFrom) now += Number(e.batches) || 0;
+      else before += Number(e.batches) || 0;
+    });
+    const usual = before / 4;
+    if (usual >= 5 && now <= usual * 0.6) out.push({ kind: 'batchesDown', level: 'warn', go: 'report', now: r1(now), usual: Math.round(usual) });
+    else if (usual >= 5 && now >= usual * 1.5) out.push({ kind: 'batchesUp', level: 'info', go: 'forecast', now: r1(now), usual: Math.round(usual) });
+  }
+
+  // 5. The shelf hasn't been counted for a month.
+  if ((stock || []).some((r) => r.tracked)) {
+    let counted = '';
+    live.forEach((e) => {
+      if (e.type === 'stock' && String(e.entered || '').indexOf('Stock count') === 0 && e.date > counted) counted = e.date;
+    });
+    if (counted) {
+      const days = ymdNum(today) - ymdNum(counted);
+      if (days >= 30) out.push({ kind: 'countDue', level: 'info', go: 'count', days, last: counted });
+    } else if (age >= 30) out.push({ kind: 'countNever', level: 'info', go: 'count' });
+  }
+
+  // 6. Materials in use with no price: rupee amounts are only examples.
+  const noPrice = Object.keys(rows).filter((code) => rows[code].avgDaily > 0 && (rows[code].demo || []).indexOf('unitCost') >= 0);
+  if (noPrice.length) out.push({ kind: 'noPrice', level: 'info', go: 'prices', n: noPrice.length, codes: noPrice.join(', ') });
+
+  const rank = { bad: 0, warn: 1, info: 2 };
+  return out.map((a, i) => ({ a, i })).sort((x, y) => rank[x.a.level] - rank[y.a.level] || x.i - y.i).map((x) => x.a);
+}
+
 function lowStockRows(stock) {
   return (stock || []).filter((r) => r.low);
 }
@@ -1112,7 +1605,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.5.1';
+const PRISM_VERSION = '0.6.0';
 
 const TAB = {
   materials: 'Materials',
@@ -1184,7 +1677,7 @@ function roleOf_(text) {
   return 'worker';
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -1211,7 +1704,24 @@ const SETTING_ROWS = [
   ['App name', '', 'Shown in the app and the email.'],
   ['Last report sent', '', 'Filled in automatically. Clear it to send today\'s email again.'],
   ['Last backup', '', 'Filled in automatically when the weekly backup email is sent.'],
+  // Stock planning (admin app: Stock > Planning). Empty = the demo value in brackets.
+  ['Planning: service level %', '', 'How often stock should last until a new order arrives (95). Higher = bigger safety stock.'],
+  ['Planning: holding cost % a year', '', 'Cost of keeping stock for a year, as % of its cost: space, money tied up, spoilage (25).'],
+  ['Planning: usage history days', '', 'How many past days of use the averages are taken from (60).'],
+  ['Planning: lead time days', '', 'Days from ordering to delivery, for materials with no lead time of their own (7).'],
+  ['Planning: order cost', '', 'Cost of placing one order: delivery, paperwork (500).'],
+  ['Planning: cost per unit', '', 'Cost of 1 kg (or unit) of a material that has no Cost in the Prices tab (100).'],
 ];
+// Settings row for each planning value, and the Materials columns for each material's own.
+const PLAN_SETTING_NAMES = {
+  serviceLevel: 'Planning: service level %',
+  holdingPct: 'Planning: holding cost % a year',
+  historyDays: 'Planning: usage history days',
+  leadTime: 'Planning: lead time days',
+  orderCost: 'Planning: order cost',
+  unitCost: 'Planning: cost per unit',
+};
+const PLAN_MATERIAL_COLS = { leadTime: 'Lead time (days)', orderCost: 'Order cost' };
 
 
 // ---------------- helpers ----------------
@@ -1827,6 +2337,121 @@ function checkStock_(all) {
   return { stock, emailed: fresh.map((r) => r.code) };
 }
 
+// ---------------- stock planning ----------------
+// Days left, reorder point and order size for each raw material (admin only).
+// Lead time and order cost can be set per material (Materials tab, columns added
+// at the end when first saved); cost per unit comes from the Prices tab.
+
+function readPlanSettings_() {
+  const sh = getSS_().getSheetByName(TAB.settings);
+  const map = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach((r) => (map[String(r[0]).trim()] = r[1]));
+  const out = {};
+  Object.keys(PLAN_SETTING_NAMES).forEach((k) => (out[k] = str_(map[PLAN_SETTING_NAMES[k]])));
+  return out;
+}
+
+function planMaterialCols_(sh) {
+  const head = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(str_);
+  const at = {};
+  Object.keys(PLAN_MATERIAL_COLS).forEach((k) => {
+    const j = head.indexOf(PLAN_MATERIAL_COLS[k]);
+    if (j >= 0) at[k] = j + 1;
+  });
+  return at;
+}
+
+function readPlanMaterials_() {
+  const out = {};
+  const sh = getSS_().getSheetByName(TAB.materials);
+  if (!sh || sh.getLastRow() < 2) return out;
+  const cols = planMaterialCols_(sh);
+  const at = headerMap_(sh, MATERIAL_HEADERS);
+  const data = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  const prices = readPrices_().material;
+  data.forEach((r) => {
+    const code = str_(r[at.Code]);
+    if (!code) return;
+    out[code] = {
+      leadTime: cols.leadTime ? str_(r[cols.leadTime - 1]) : '',
+      orderCost: cols.orderCost ? str_(r[cols.orderCost - 1]) : '',
+      unitCost: prices[code] && prices[code].cost !== '' ? prices[code].cost : '',
+    };
+  });
+  return out;
+}
+
+function plan_(all, stock) {
+  const own = readPlanMaterials_();
+  const plan = planStock(stock, all, todayText_(), readPlanSettings_(), own);
+  plan.own = own; // what is typed in, so the app can show it in its fields
+  plan.raw = readPlanSettings_();
+  return plan;
+}
+
+// The admin app saves planning values. { global: { serviceLevel, ... } } and/or
+// { material, leadTime, orderCost }. '' clears a value (back to the default).
+function savePlanning_(req) {
+  const num = (v) => {
+    if (v === '' || v == null) return '';
+    const n = Number(v);
+    return isNaN(n) || n < 0 ? null : Math.round(n * 1000) / 1000;
+  };
+  if (req.global && typeof req.global === 'object') {
+    for (const k of Object.keys(PLAN_SETTING_NAMES)) {
+      if (!(k in req.global)) continue;
+      const v = num(req.global[k]);
+      if (v === null || (k === 'serviceLevel' && v !== '' && (v < 50 || v >= 100))) return { ok: false, error: 'bad-number' };
+      setSetting_(PLAN_SETTING_NAMES[k], v === '' ? '' : String(v));
+    }
+  }
+  if (req.material) {
+    const code = String(req.material).trim();
+    const sh = getSS_().getSheetByName(TAB.materials);
+    const last = sh ? sh.getLastRow() : 0;
+    if (last < 2) return { ok: false, error: 'unknown-material' };
+    const at = headerMap_(sh, MATERIAL_HEADERS);
+    const codes = sh.getRange(2, at.Code + 1, last - 1, 1).getValues();
+    let row = 0;
+    for (let i = 0; i < codes.length; i++) if (str_(codes[i][0]) === code) row = i + 2;
+    if (!row) return { ok: false, error: 'unknown-material' };
+    for (const k of Object.keys(PLAN_MATERIAL_COLS)) {
+      if (!(k in req)) continue;
+      const v = num(req[k]);
+      if (v === null) return { ok: false, error: 'bad-number' };
+      let col = planMaterialCols_(sh)[k];
+      if (!col) {
+        col = sh.getLastColumn() + 1;
+        sh.getRange(1, col).setValue(PLAN_MATERIAL_COLS[k]).setFontWeight('bold').setBackground('#e2e8f0');
+      }
+      sh.getRange(row, col).setValue(v);
+    }
+  }
+  return planningAnswer_();
+}
+
+// What the admin's Planning screens get: stock now, the plan (days left, reorder
+// points), next month's forecast and what waste cost. All worked out here from every
+// entry, so the admin's phone needs only the answers.
+function planningAnswer_() {
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const stock = stockNow_(all, config);
+  const today = todayText_();
+  const plan = plan_(all, stock);
+  const forecast = forecastNeeds(all, config, stock, plan, today, { weeks: 8, horizon: 30 });
+  return {
+    ok: true,
+    today,
+    config,
+    stock,
+    plan,
+    forecast,
+    losses: wasteLosses(all, config, plan, today),
+    alerts: spotAlerts(all, stock, plan, forecast, today),
+  };
+}
+
 // The admin app sets a material's alert level (empty = no alert).
 function setLowStock_(req) {
   const code = String(req.material || '').trim();
@@ -2408,6 +3033,8 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
   }
+  if (a === 'planning') return planningAnswer_();
+  if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
     return withLock_(() => {
       const out = setLowStock_(req);
