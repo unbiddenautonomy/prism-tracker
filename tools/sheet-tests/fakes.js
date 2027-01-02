@@ -60,6 +60,11 @@ FakeRange.prototype.clearContent = function () {
   return this;
 };
 FakeRange.prototype.setFontWeight = function () { return this; };
+FakeRange.prototype.getSheet = function () { return this.sheet; };
+FakeRange.prototype.getRow = function () { return this.row; };
+FakeRange.prototype.getColumn = function () { return this.col; };
+FakeRange.prototype.getNumRows = function () { return this.nr; };
+FakeRange.prototype.getNumColumns = function () { return this.nc; };
 FakeRange.prototype.setBackground = function () { return this; };
 
 function FakeSheet(name) { this.name = name; this.data = []; this.formats = {}; }
@@ -90,12 +95,14 @@ FakeSheet.prototype.deleteRow = function (i) {
   this.formats = f;
 };
 
+var __toasts = [];
 var __ss = {
   sheets: [new FakeSheet('Sheet1')],
   getSheetByName: function (n) { return this.sheets.find(function (s) { return s.name === n; }) || null; },
   insertSheet: function (n) { var s = new FakeSheet(n); this.sheets.push(s); return s; },
   getSheets: function () { return this.sheets.slice(); },
   deleteSheet: function (s) { this.sheets = this.sheets.filter(function (x) { return x !== s; }); },
+  toast: function (msg, title) { __toasts.push(title + ': ' + msg); },
   getId: function () { return 'fake-id'; },
   getName: function () { return 'Prism Production'; },
   getUrl: function () { return 'https://docs.google.com/spreadsheets/d/fake-id'; },
@@ -119,6 +126,7 @@ var Utilities = {
     var y = d.getFullYear(), M = __pad(d.getMonth() + 1), D = __pad(d.getDate()), H = d.getHours(), m = __pad(d.getMinutes());
     if (pattern === 'yyyy-MM-dd') return y + '-' + M + '-' + D;
     if (pattern === 'H') return String(H);
+    if (pattern === 'HH:mm:ss') return __pad(H) + ':' + m + ':' + __pad(d.getSeconds());
     if (pattern === 'yyyy-MM-dd HH:mm') return y + '-' + M + '-' + D + ' ' + __pad(H) + ':' + m;
     throw new Error('pattern ' + pattern);
   },

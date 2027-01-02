@@ -438,6 +438,7 @@ export function computeFinished(entries, config) {
   });
   out.forEach((r) => {
     delete r.product;
+    if (start[r.name]) r.since = start[r.name]; // date and time of the count it starts from
     finishFinishedRow(r);
   });
   return out;

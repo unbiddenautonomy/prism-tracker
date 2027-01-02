@@ -38,6 +38,7 @@ Inventory → **Finished products**: kg of every product on hand. `computeFinish
 - Sales come off only when the product's sale unit is kg. Sales in another unit are shown to the admin as not taken off.
 - Adding or removing by hand is a normal stock entry with a **Product** and no **Material**, so raw material never moves.
 - **Opening count:** an Entries row of type `Stock in` with the product, the kg (0 is fine) and `Opening count` in **Entered as**. Counting starts at that row's date and time, and anything earlier is left out. Without one, everything recorded counts.
+- **Finished Stock tab:** the same numbers in the Sheet, one row per product. Typing kg over **Left now** saves an `Opening count` row in Entries dated that second (`onEdit` → `saveTypedCounts_()`), so counting starts again from the typed number. Words, a blank or a number below 0 are put back. Editing Entries, Sales or Recipes by hand refreshes the tab too. `onEdit` is a simple trigger: it works once the script is pasted, with no set-up, but it can't email.
 - Only the admin sets low stock alerts (raw materials only, for now); the alert email goes to the owner.
 
 ## A sale

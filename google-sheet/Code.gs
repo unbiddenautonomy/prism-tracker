@@ -815,6 +815,7 @@ function computeFinished(entries, config) {
   });
   out.forEach((r) => {
     delete r.product;
+    if (start[r.name]) r.since = start[r.name]; // date and time of the count it starts from
     finishFinishedRow(r);
   });
   return out;
@@ -1734,6 +1735,7 @@ const TAB = {
   phones: 'Phones',
   categories: 'Categories',
   stock: 'Stock',
+  finished: 'Finished Stock',
   // 0.5.0: sales and prices
   sales: 'Sales',
   prices: 'Prices',
@@ -1825,6 +1827,8 @@ const ADMIN_ACTIONS = ['report', 'setLowStock', 'planning', 'savePlanning', 'sav
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
+const FINISHED_HEADERS = ['Product', 'Left now (kg) - type here to correct', 'Counted since', 'Made', 'Added by hand', 'Sold', 'Spoiled', 'Removed by hand', 'Sold, but not in kg', 'Updated'];
+const FINISHED_LEFT_COL = 2;
 // Entries "Type" column for each kind of entry.
 const TYPE_LABELS = { production: 'Production', waste: 'Waste', stockin: 'Stock in', stockout: 'Stock out' };
 // Recipes: these columns are found by their header; every other header is a raw material code.
@@ -2452,12 +2456,135 @@ function writeStockTab_(stock) {
   writeRows_(sh, 2, rows, [1, 2, 3, 10, 11]); // every column but the numbers
 }
 
+// Kg left of every finished product, from the batches, sales and stock entries so far.
+function finishedNow_(all, config) {
+  const sales = tabRows_('sales', SALE_HEADERS).map((r) => ({
+    type: 'sale',
+    date: str_(r[0]),
+    time: str_(r[1]),
+    product: str_(r[2]),
+    qty: Number(r[3]) || 0,
+    unit: str_(r[4]),
+    status: str_(r[9]).toUpperCase() === 'DELETED' ? 'deleted' : 'ok',
+  }));
+  return computeFinished((all || readAllEntries_()).concat(sales), normalizeConfig(config || readConfig_()));
+}
+
+// Writes the Finished Stock tab: one row per product. "Left now" may be typed over by
+// hand; onEdit turns that into a new count, so the next refresh keeps it.
+function writeFinishedTab_(finished) {
+  const sh = ensureSheet_(getSS_(), TAB.finished, FINISHED_HEADERS);
+  checkHeaders_(sh, FINISHED_HEADERS);
+  const stamp = nowText_();
+  const rows = finished.map((r) => [
+    r.name,
+    r.left,
+    (r.since || '').slice(0, 16),
+    r.made,
+    r.added,
+    r.sold,
+    r.spoiled,
+    r.removed,
+    Object.keys(r.other).map((u) => r.other[u] + ' ' + u).join(', '),
+    stamp,
+  ]);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, FINISHED_HEADERS.length).clearContent();
+  writeRows_(sh, 2, rows, [1, 3, 9, 10]);
+  if (rows.length) sh.getRange(2, FINISHED_LEFT_COL, rows.length, 1).setBackground('#fef9c3').setFontWeight('bold');
+}
+
+// Never stops what it follows (saving entries, sales or a recipe).
+function refreshFinished_(all, config) {
+  try {
+    writeFinishedTab_(finishedNow_(all, config));
+  } catch (err) {
+    Logger.log('Finished Stock tab not refreshed: ' + err);
+  }
+}
+
+// After a recipe is saved or deleted: its product appears, leaves, or has another batch size.
+function andFinished_(out) {
+  if (out && out.ok) refreshFinished_();
+  return out;
+}
+
+// Google runs this by itself after someone edits the sheet by hand (never after the
+// script's own changes). It may not email or open other files, and doesn't need to.
+function onEdit(e) {
+  if (!e || !e.range) return;
+  const sh = e.range.getSheet();
+  const name = sh.getName();
+  if (name === TAB.finished) {
+    const from = e.range.getColumn();
+    const typed = from <= FINISHED_LEFT_COL && from + e.range.getNumColumns() > FINISHED_LEFT_COL;
+    const done = withLock_(() => (typed ? saveTypedCounts_(sh, e.range.getRow(), e.range.getNumRows()) : { saved: [], bad: [] }));
+    if (done.error) {
+      getSS_().toast('The sheet was busy. Please type the number again.', 'Not saved', 10);
+      return;
+    }
+    withLock_(() => refreshFinished_());
+    if (done.bad.length) getSS_().toast('Type only the kg, such as 250 (0 is fine): ' + done.bad.join(', '), 'Not changed', 10);
+    else if (done.saved.length) getSS_().toast(done.saved.join(', '), 'New count saved', 6);
+    else getSS_().toast('Only the yellow column can be changed here.', 'Not changed', 6);
+  } else if (name === TAB.entries || name === TAB.sales || name === TAB.recipes) {
+    withLock_(() => refreshFinished_());
+  }
+}
+
+// Numbers typed in "Left now": each becomes an "Opening count" entry, so counting starts
+// again from it and Entries shows when it was changed. The seconds in the time keep what
+// was recorded earlier in the same minute out of the new count.
+function saveTypedCounts_(sh, row, count) {
+  const saved = [];
+  const bad = [];
+  checkHeaders_(sh, FINISHED_HEADERS);
+  const entries = getSS_().getSheetByName(TAB.entries);
+  addEntryHeaders_(entries);
+  checkHeaders_(entries, ENTRY_COLS.map((c) => c[1]));
+  const products = readConfig_().products.map((p) => p.name);
+  const now = new Date();
+  const iso = now.toISOString();
+  const add = [];
+  for (let r = Math.max(2, row); r < row + count; r++) {
+    const cells = sh.getRange(r, 1, 1, FINISHED_LEFT_COL).getValues()[0];
+    const product = str_(cells[0]);
+    if (products.indexOf(product) < 0) continue;
+    const m = /^(\d+(?:\.\d+)?)\s*(?:kgs?)?$/i.exec(str_(cells[1]).replace(/,/g, ''));
+    if (!m) {
+      bad.push(product);
+      continue;
+    }
+    const qty = round3(Number(m[1]));
+    add.push(entryToRow_({
+      id: 'count-' + Utilities.getUuid(),
+      date: todayText_(),
+      time: Utilities.formatDate(now, tz_(), 'HH:mm:ss'),
+      type: 'stock',
+      move: 'in',
+      product,
+      qty,
+      unit: 'kg',
+      entered: 'Opening count',
+      note: 'Typed in the Finished Stock tab',
+      worker: 'Google Sheet',
+      status: 'ok',
+      createdAt: iso,
+      updatedAt: iso,
+      lines: [],
+    }));
+    saved.push(product + ' ' + qty + ' kg');
+  }
+  writeRows_(entries, entries.getLastRow() + 1, add, ENTRY_TEXT_FIELDS.map(colOf_));
+  return { saved, bad };
+}
+
 // Refreshes the Stock tab and emails once when a material falls below its alert
 // level. It emails again only after that material has been back above it.
 function checkStock_(all) {
   const config = readConfig_();
   const stock = stockNow_(all, config);
   writeStockTab_(stock);
+  refreshFinished_(all, config);
   const props = PropertiesService.getScriptProperties();
   let alerted = {};
   try {
@@ -3222,8 +3349,8 @@ function runAction_(a, req, who) {
       return out;
     });
   }
-  if (a === 'saveProduct') return withLock_(() => saveProduct_(req));
-  if (a === 'deleteProduct') return withLock_(() => deleteProduct_(req));
+  if (a === 'saveProduct') return withLock_(() => andFinished_(saveProduct_(req)));
+  if (a === 'deleteProduct') return withLock_(() => andFinished_(deleteProduct_(req)));
   if (a === 'listPeople') return listPeople_();
   if (a === 'savePerson') return withLock_(() => savePerson_(req, who));
   if (a === 'makeInvite') return withLock_(() => makeInvite_(req));
@@ -3240,17 +3367,8 @@ function runAction_(a, req, who) {
 function stockAnswer_(who) {
   const all = readAllEntries_();
   const config = readConfig_();
-  const sales = tabRows_('sales', SALE_HEADERS).map((r) => ({
-    type: 'sale',
-    date: str_(r[0]),
-    time: str_(r[1]),
-    product: str_(r[2]),
-    qty: Number(r[3]) || 0,
-    unit: str_(r[4]),
-    status: str_(r[9]).toUpperCase() === 'DELETED' ? 'deleted' : 'ok',
-  }));
   let stock = stockNow_(all, config);
-  let finished = computeFinished(all.concat(sales), normalizeConfig(config));
+  let finished = finishedNow_(all, config);
   if (who.user.role !== 'admin') {
     stock = stock.map(inOutOnly);
     finished = finished.map(inOutOnly);
@@ -3304,7 +3422,7 @@ function handleSync_(req, who) {
         // Never let the stock check stop entries from being saved.
         Logger.log('Stock check failed: ' + err);
       }
-    }
+    } else if (sales.length) refreshFinished_();
   } finally {
     lock.releaseLock();
   }
@@ -3879,6 +3997,7 @@ function setup() {
   ensureSheet_(ss, TAB.use, USE_HEADERS);
   addMissingHeaders_(ensureSheet_(ss, TAB.phones, PHONE_HEADERS), PHONE_HEADERS);
   ensureSheet_(ss, TAB.stock, STOCK_HEADERS);
+  ensureSheet_(ss, TAB.finished, FINISHED_HEADERS);
   ensureSheet_(ss, TAB.sales, SALE_HEADERS);
   ensureSheet_(ss, TAB.prices, PRICE_HEADERS);
   ensureSheet_(ss, TAB.customers, CUSTOMER_HEADERS);

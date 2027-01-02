@@ -40,6 +40,7 @@ Back in the Sheet, you now have these tabs:
 | **Material Use** | One row per raw material used or wasted, ready for pivot tables | The phones (don't edit) |
 | **Phones** | Each phone: who is logged in on it, when it last sent data, its app version. Type `Yes` in **Revoked** to log a phone out | The phones (you may set **Revoked**) |
 | **Stock** | What's left of each raw material, refreshed after every sync | The script (don't edit) |
+| **Finished Stock** | Kg left of each finished product, refreshed after every sync and every hour | The script. **You may type over the yellow "Left now" column** to correct a count |
 
 ## 4. Publish it so the phones can reach it
 
@@ -102,7 +103,7 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
 
 **Why email and not Google Drive?** Copying a file in Drive makes Google ask for permission to *"see, edit, create and delete all of your Google Drive files"* — far more than a backup is worth, and more than you should hand to any script. Sending email is already allowed for the daily report, so backups cost no new permission at all.
 
-**Not included on purpose:** the **Settings** tab, because it holds your secret key; the **Phones** tab and the PIN and invite columns of **Users**, because they are logins; and the **Material Use** and **Stock** tabs, because the script works those out from the entries.
+**Not included on purpose:** the **Settings** tab, because it holds your secret key; the **Phones** tab and the PIN and invite columns of **Users**, because they are logins; and the **Material Use**, **Stock** and **Finished Stock** tabs, because the script works those out from the entries.
 
 ---
 
