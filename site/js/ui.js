@@ -1,7 +1,7 @@
 // Small building blocks used by the screens: buttons, counters, number pad,
 // pop-up questions and short messages.
 import { t, getLang, nameOf } from './i18n.js';
-import { fmtNum, round3, batchesLabel, findMaterial, findProduct, localYmd, addDays, shortDate, materialColor } from './recipes.js';
+import { fmtNum, round3, batchesLabel, batchesKgLabel, batchYield, BATCH_LOSS_PCT, findMaterial, findProduct, localYmd, addDays, shortDate, materialColor } from './recipes.js';
 import { icon } from './icons.js';
 
 // h('button', { class: 'btn', onclick: fn }, 'Text') -> a DOM element
@@ -223,13 +223,23 @@ export function linesList(lines, config) {
   );
 }
 
+// The kg behind a number of batches, one step per line: made, lost, ready.
+export function yieldCard(product, batches) {
+  const y = batchYield(product, batches);
+  const row = (cls, label, sub, value) => h('div', { class: 'yield-row ' + cls }, h('span', null, label, sub ? h('small', { class: 'num' }, sub) : null), h('b', { class: 'num' }, value));
+  return h('div', { class: 'yield glass' },
+    row('is-made', t('yieldMade'), batchesLabel(batches, getLang()) + ' × ' + fmtNum(y.size) + ' kg', fmtNum(y.made) + ' kg'),
+    row('', t('yieldLost', { n: BATCH_LOSS_PCT }), '', '− ' + fmtNum(y.lost) + ' kg'),
+    row('is-ready', t('yieldReady'), '', fmtNum(y.ready) + ' kg'));
+}
+
 // Plain sentence for an entry, e.g. "3 batches of Product A".
 export function describeEntry(e, config) {
   const lang = getLang();
   const product = findProduct(config, e.product);
   const pName = product ? nameOf(product) : e.product;
   if (e.type === 'sale') return t('sumSale', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), product: pName, customer: e.customer || '–' });
-  if (e.type === 'production') return t('sumProduction', { batches: batchesLabel(e.batches, lang), product: pName });
+  if (e.type === 'production') return t('sumProduction', { batches: batchesKgLabel(e.batches, product, lang), product: pName });
   if (e.type === 'stock') {
     const m = findMaterial(config, e.material);
     return t(e.move === 'out' ? 'sumStockOut' : 'sumStockIn', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), material: m ? nameOf(m) : e.material });
@@ -238,7 +248,7 @@ export function describeEntry(e, config) {
     const m = findMaterial(config, e.material);
     return t('sumWasteMat', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), material: m ? nameOf(m) : e.material });
   }
-  return t('sumWasteProd', { batches: batchesLabel(e.batches, lang), product: pName });
+  return t('sumWasteProd', { batches: batchesKgLabel(e.batches, product, lang), product: pName });
 }
 
 // Status line that main.js keeps up to date.

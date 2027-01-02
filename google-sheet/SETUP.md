@@ -110,6 +110,7 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
 
 - **Change a recipe:** edit the number in the **Recipes** tab. Phones pick it up within about 15 minutes, or straight away when the app is opened. Old entries keep the amounts used at the time.
 - **Add a product:** add a row in **Recipes**.
+- **Batch size:** write it in **Batch note** as `1 batch = 16.5 kg` (and the same in **Batch note (Hindi)**). The app reads the kg from there; with no kg it counts 1 kg per batch. Write the full size: the app takes off the 10% lost while making by itself.
 - **Add a raw material:**
   1. Add a row in **Materials**.
   2. Add a column with **exactly the same code** at the right of **Recipes**.

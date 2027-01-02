@@ -8,7 +8,7 @@
 // the product's normal selling price otherwise.
 import { h, segmented, toast, confirmDialog } from '../ui.js';
 import { t, nameOf } from '../i18n.js';
-import { fmtNum } from '../recipes.js';
+import { fmtNum, batchYield, BATCH_LOSS_PCT } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
@@ -59,7 +59,7 @@ function listFor(which) {
   }
   const rows = (data.products || []).map((p) =>
     row({ title: nameOf(p), color: p.color, missing: p.sell === '',
-      sub: (p.sell === '' ? t('priceNoPrice') : t('priceSellPer', { v: money(p.sell), unit: p.unit })) + (p.cost === '' ? '' : ' · ' + t('priceCostShort', { v: money(p.cost) })),
+      sub: (p.sell === '' ? t('priceNoPrice') : t('priceSellPer', { v: money(p.sell), unit: p.unit })) + costNote(p),
       onclick: () => nav.go('prices/product/' + encodeURIComponent(p.name)) }));
   return rows.length ? rows : [h('div', { class: 'empty' }, t('noProducts'))];
 }
@@ -117,19 +117,45 @@ function moneyField(label, input) {
   return h('label', { class: 'field' }, typeof label === 'string' ? h('span', { class: 'label' }, label) : label, h('div', { class: 'sale-qty-row' }, h('span', { class: 'sale-unit' }, RUPEE), input));
 }
 
-// What the raw materials for one batch cost, when every one of them has a cost.
-function batchCost(product) {
-  const full = ((data.config && data.config.products) || []).filter((p) => p.name === product.name)[0];
-  const recipe = (full && full.recipe) || {};
-  const codes = Object.keys(recipe);
+// What a product's raw materials really cost: the cost of one batch divided by the kg
+// left after the loss. missing = raw materials whose cost isn't typed in yet.
+function realCost(name) {
+  const full = ((data.config && data.config.products) || []).filter((p) => p.name === name)[0];
+  const codes = Object.keys((full && full.recipe) || {});
   if (!codes.length) return null;
-  let sum = 0;
-  for (const code of codes) {
+  const missing = [];
+  let batch = 0;
+  codes.forEach((code) => {
     const m = (data.materials || []).filter((x) => x.code === code)[0];
-    if (!m || m.cost === '') return null;
-    sum += Number(m.cost) * Number(recipe[code]);
-  }
-  return Math.round(sum * 100) / 100;
+    if (!m || m.cost === '') missing.push(code);
+    else batch += Number(m.cost) * Number(full.recipe[code]);
+  });
+  const y = batchYield(full, 1);
+  const round = (v) => Math.round(v * 100) / 100;
+  return { missing, batch: round(batch), y, perKg: round(batch / y.ready) };
+}
+
+// After the selling price in the list: the cost typed in, else the raw material cost.
+function costNote(p) {
+  if (p.cost !== '') return ' · ' + t('priceCostShort', { v: money(p.cost) });
+  const c = realCost(p.name);
+  return c && !c.missing.length ? ' · ' + t('priceRawShort', { v: money(c.perKg) }) : '';
+}
+
+// The same sum written out line by line. onUse puts the answer in the cost box.
+function costCard(c, onUse) {
+  if (c.missing.length) return h('p', { class: 'hint' }, t('priceRawMissing', { list: c.missing.join(', ') }));
+  const row = (cls, label, value, sub) => h('div', { class: 'yield-row ' + cls }, h('span', null, label, sub ? h('small', { class: 'num' }, sub) : null), h('b', { class: 'num' }, value));
+  return h('div', { class: 'stack' },
+    h('div', { class: 'label' }, t('priceRawTitle')),
+    h('div', { class: 'yield glass' },
+      row('', t('priceRawBatch'), money(c.batch)),
+      row('', t('priceRawMakes'), fmtNum(c.y.made) + ' kg'),
+      row('', t('yieldLost', { n: BATCH_LOSS_PCT }), '− ' + fmtNum(c.y.lost) + ' kg'),
+      row('', t('yieldReady'), fmtNum(c.y.ready) + ' kg'),
+      row('is-ready', t('priceRawPerKg'), money(c.perKg), money(c.batch) + ' ÷ ' + fmtNum(c.y.ready) + ' kg')),
+    h('p', { class: 'hint' }, t('priceRawHelp', { n: BATCH_LOSS_PCT })),
+    onUse ? h('button', { class: 'btn', onclick: onUse }, t('priceRawUse', { v: money(c.perKg) })) : null);
 }
 
 function itemScreen(kind, key) {
@@ -167,8 +193,13 @@ function itemScreen(kind, key) {
   unitInput.addEventListener('input', () => {
     sellLabel.textContent = t('priceSell', { unit: perUnit() });
     costLabel.textContent = t('priceMakeCost', { unit: perUnit() });
+    drawRaw();
   });
-  const raw = isProduct ? batchCost(item) : null;
+  const raw = isProduct ? realCost(key) : null;
+  const rawBox = h('div');
+  // The sum is for 1 kg, so it can only fill the cost box of a product sold in kg.
+  const drawRaw = () => raw && rawBox.replaceChildren(costCard(raw, perUnit().toLowerCase() === 'kg' ? () => (costInput.value = String(raw.perKg)) : null));
+  drawRaw();
   return {
     flow: t('pricesTitle'),
     tone: 'purple',
@@ -179,7 +210,7 @@ function itemScreen(kind, key) {
       isProduct ? moneyField(sellLabel, sellInput) : null,
       isProduct ? h('p', { class: 'hint' }, t('priceSellHelp')) : null,
       moneyField(costLabel, costInput),
-      raw != null ? h('p', { class: 'hint' }, t('priceBatchRaw', { v: money(raw) })) : null,
+      raw ? rawBox : null,
       msg,
     ],
     footer: h('button', { class: 'btn btn-primary btn-big', onclick: save }, icon('check', 20, 2.25), t('save')),

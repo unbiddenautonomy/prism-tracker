@@ -1,7 +1,7 @@
 // "Batches made": pick product -> how many batches -> save.
-import { h, stepper, chips, dayPicker, noteField, linesList, toast } from '../ui.js';
+import { h, stepper, chips, dayPicker, noteField, linesList, yieldCard, toast } from '../ui.js';
 import { t, getLang, nameOf, noteOf } from '../i18n.js';
-import { findProduct, linesForBatches, batchesLabel, localYmd } from '../recipes.js';
+import { findProduct, linesForBatches, batchesKgLabel, BATCH_LOSS_PCT, localYmd } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
@@ -88,6 +88,7 @@ export function productionQtyScreen() {
   }
   const lang = getLang();
   const usesBox = h('div');
+  const yieldBox = h('div');
   const saveBtn = h('button', { class: 'btn btn-primary btn-big', onclick: save });
 
   const quick = chips([1, 2, 3, 4, 5, 10].map((n) => ({ label: String(n), value: n })), draft.batches, (n) => counter.setValue(n));
@@ -104,8 +105,9 @@ export function productionQtyScreen() {
   function refresh() {
     const lines = linesForBatches(product, draft.batches, cfg.materials);
     usesBox.replaceChildren(linesList(lines, cfg));
+    yieldBox.replaceChildren(yieldCard(product, draft.batches));
     saveBtn.disabled = !lines.length;
-    saveBtn.replaceChildren(icon('check', 20, 2.25), draft.editId ? t('saveChanges') : t('saveWhat', { what: batchesLabel(draft.batches, lang) }));
+    saveBtn.replaceChildren(icon('check', 20, 2.25), draft.editId ? t('saveChanges') : t('saveWhat', { what: batchesKgLabel(draft.batches, product, lang) }));
     quick.mark(draft.batches);
   }
 
@@ -148,6 +150,8 @@ export function productionQtyScreen() {
       h('div', { class: 'label' }, t('howManyBatches')),
       counter,
       quick,
+      yieldBox,
+      h('p', { class: 'hint' }, t('yieldHelp', { n: BATCH_LOSS_PCT })),
       h('div', { class: 'label' }, t('willUse')),
       usesBox,
       dayPicker(draft.date, (d) => (draft.date = d), t('when')),

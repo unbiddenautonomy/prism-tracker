@@ -1,8 +1,8 @@
 // Report screen: a dashboard built from the same numbers as the daily email.
 import { h, dot, segmented } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
-import { localYmd, addDays, prettyDate, shortDate, fmtNum, round3, materialColor, batchesLabel, findProduct, lineText, reasonByKey, normalizeConfig } from '../recipes.js';
-import { buildReportModel, renderReportText, REPORT_TEXT, computeStock, buildPeriodReport, renderPeriodText, periodLabel, shiftPeriod } from '../report.js';
+import { localYmd, addDays, prettyDate, shortDate, fmtNum, round3, materialColor, batchesLabel, batchesKgLabel, BATCH_LOSS_PCT, findProduct, lineText, reasonByKey, normalizeConfig } from '../recipes.js';
+import { buildReportModel, renderReportText, REPORT_TEXT, computeStock, buildPeriodReport, renderPeriodText, periodLabel, shiftPeriod, addKg } from '../report.js';
 import { icon, REASON_ICONS } from '../icons.js';
 import { sparkline, bar, usedWastedBar, stockBar, columns } from '../charts.js';
 import { currentStock, lowStockBox } from './stock.js';
@@ -115,11 +115,16 @@ function productPanel(p, cfg, L, lang) {
         row.setAttribute('aria-expanded', open ? 'true' : 'false');
       } },
         h('div', { class: 'rrow-name' }, dot(r.color), h('span', null, name), h('i', { class: 'chev' }, icon('next', 14, 2))),
-        h('div', { class: 'rrow-val num' }, fmtNum(r.batches)),
+        h('div', { class: 'rrow-val num' }, batchesLabel(r.batches, lang), r.kg ? h('small', null, ' · ' + fmtNum(r.kg.made) + ' kg') : null),
         bar(r.batches, max, r.color),
         detail);
       return row;
-    }));
+    }),
+    p.kg && p.kg.made ? h('div', { class: 'yield is-plain' }, [
+      ['', L.kgMade, fmtNum(p.kg.made)],
+      ['', L.kgLost.replace('{n}', BATCH_LOSS_PCT), '− ' + fmtNum(p.kg.lost)],
+      ['is-ready', L.kgReady, fmtNum(p.kg.ready)],
+    ].map(([cls, label, v]) => h('div', { class: 'yield-row ' + cls }, h('span', null, label), h('b', { class: 'num' }, v + ' kg')))) : null);
 }
 
 function materialPanel(p, L) {
@@ -154,7 +159,7 @@ function wastePanel(p, cfg, L, lang, isToday) {
       const prod = findProduct(cfg, w.product);
       const what = w.material
         ? w.material + ' · ' + fmtNum(w.qty) + ' ' + w.unit
-        : (prod ? nameOf(prod) : w.product) + ' · ' + batchesLabel(w.batches, lang);
+        : (prod ? nameOf(prod) : w.product) + ' · ' + batchesKgLabel(w.batches, prod, lang);
       return h('div', { class: 'wrow' },
         h('span', { class: 'action-icon' }, icon(REASON_ICONS[w.reason] || 'dots', 18)),
         h('div', null,
@@ -345,6 +350,7 @@ export function reportScreen() {
         if (data.config) useCfg = normalizeConfig(Object.assign({}, cfg, data.config));
         if (data.period === mode && data.report) {
           model = data.report;
+          addKg(model.total, useCfg);
         } else if (data.period === mode && Array.isArray(data.entries)) {
           // The local test server sends the entries and lets the phone add them up.
           model = buildPeriodReport({ entries: data.entries, config: useCfg, period: mode, key, today: data.today || today, source: 'sheet', stock: data.stock || null });
