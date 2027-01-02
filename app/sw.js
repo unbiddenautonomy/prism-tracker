@@ -28,6 +28,7 @@ const CORE = [
   './js/admin-boot.js',
   './js/nav.js',
   './js/lock.js',
+  './js/install.js',
   './js/store.js',
   './js/sync.js',
   './js/ui.js',
