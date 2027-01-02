@@ -5,7 +5,7 @@
 // Entries already recorded keep the amounts they were recorded with.
 import { h, toast, confirmDialog, dot, syncBadge } from '../ui.js';
 import { t, nameOf } from '../i18n.js';
-import { findProduct, findMaterial, fmtNum, round3, batchKg, batchYield, BATCH_LOSS_PCT } from '../recipes.js';
+import { findProduct, findMaterial, fmtNum, round3, batchKg, BATCH_LOSS_PCT } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
@@ -159,8 +159,7 @@ function editScreen() {
   function draw() {
     const why = problem();
     warn.textContent = why;
-    const y = batchYield({ batchNote: size() + ' kg' }, 1);
-    sizeHint.textContent = t('recipeSizeHelp', { n: BATCH_LOSS_PCT, made: fmtNum(y.made), ready: fmtNum(y.ready) });
+    sizeHint.textContent = t('recipeSizeHelp', { n: BATCH_LOSS_PCT });
     saveBtn.disabled = !!why;
     saveBtn.replaceChildren(...(why ? [t('recipeSave')] : [icon('check', 20, 2.25), t('recipeSave')]));
   }

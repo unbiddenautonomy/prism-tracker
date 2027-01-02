@@ -48,7 +48,8 @@ export function batchesLabel(n, lang) {
 }
 
 // ---- How many kg a batch makes ----
-// Part of every batch is lost while it is made, so 1 kg made is 0.9 kg to sell.
+// People enter what was really produced: nothing is taken off it. Part of the raw material
+// is lost on the way, so making x kg uses raw material for x / 0.9 kg.
 export const BATCH_LOSS_PCT = 10;
 
 // Size of one batch in kg, read from the product's batch note ("1 batch = 16.5 kg").
@@ -59,12 +60,17 @@ export function batchKg(product) {
   return v > 0 ? v : 1;
 }
 
-// { size, made, lost, ready } in kg for N batches.
+// How much has to go in for this much to come out: 0.9 -> 1.
+export function beforeLoss(amount) {
+  return (Number(amount) || 0) / (1 - BATCH_LOSS_PCT / 100);
+}
+
+// { size, made, used } in kg for N batches: made is ready product, used is what the raw
+// material is counted for.
 export function batchYield(product, batches) {
   const size = batchKg(product);
   const made = round3(size * (Number(batches) || 0));
-  const lost = round3((made * BATCH_LOSS_PCT) / 100);
-  return { size, made, lost, ready: round3(made - lost) };
+  return { size, made, used: round3(beforeLoss(made)) };
 }
 
 // "2 batches (33 kg)". Without the kg when the product is no longer in the recipes.
@@ -81,20 +87,28 @@ export function findProduct(config, name) {
 }
 
 // Raw material used for N batches of a product, in the order the materials are listed.
+// qty = what really goes in, with the loss. ideal = the recipe alone, if nothing was lost.
 export function linesForBatches(product, batches, materials) {
   const recipe = (product && product.recipe) || {};
   const list = materials || [];
   const out = [];
   list.forEach((m) => {
     const per = Number(recipe[m.code]) || 0;
-    if (per > 0) out.push({ material: m.code, qty: round3(per * batches), unit: m.unit || '' });
+    if (per > 0) out.push({ material: m.code, qty: round3(beforeLoss(per * batches)), unit: m.unit || '', ideal: round3(per * batches) });
   });
   Object.keys(recipe).forEach((code) => {
     if (list.some((m) => m.code === code)) return;
     const per = Number(recipe[code]) || 0;
-    if (per > 0) out.push({ material: code, qty: round3(per * batches), unit: '' });
+    if (per > 0) out.push({ material: code, qty: round3(beforeLoss(per * batches)), unit: '', ideal: round3(per * batches) });
   });
   return out;
+}
+
+// The part of a raw material line that was lost while making (0 for lines without "ideal":
+// stock, spilled raw material, and batches from before 0.8.1).
+export function lineLoss(l) {
+  const ideal = l.ideal == null || l.ideal === '' ? NaN : Number(l.ideal);
+  return ideal >= 0 ? Math.max(0, round3((Number(l.qty) || 0) - ideal)) : 0;
 }
 
 export function lineText(lines) {

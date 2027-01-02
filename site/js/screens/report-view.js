@@ -1,8 +1,8 @@
 // Report screen: a dashboard built from the same numbers as the daily email.
-import { h, dot, segmented } from '../ui.js';
+import { h, dot, segmented, lossSwitch } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
 import { localYmd, addDays, prettyDate, shortDate, fmtNum, round3, materialColor, batchesLabel, batchesKgLabel, BATCH_LOSS_PCT, findProduct, lineText, reasonByKey, normalizeConfig } from '../recipes.js';
-import { buildReportModel, renderReportText, REPORT_TEXT, computeStock, buildPeriodReport, renderPeriodText, periodLabel, shiftPeriod, addKg } from '../report.js';
+import { buildReportModel, renderReportText, REPORT_TEXT, computeStock, buildPeriodReport, renderPeriodText, periodLabel, shiftPeriod, addKg, withoutLoss } from '../report.js';
 import { icon, REASON_ICONS } from '../icons.js';
 import { sparkline, bar, usedWastedBar, stockBar, columns } from '../charts.js';
 import { currentStock, lowStockBox } from './stock.js';
@@ -120,27 +120,41 @@ function productPanel(p, cfg, L, lang) {
         detail);
       return row;
     }),
-    p.kg && p.kg.made ? h('div', { class: 'yield is-plain' }, [
-      ['', L.kgMade, fmtNum(p.kg.made)],
-      ['', L.kgLost.replace('{n}', BATCH_LOSS_PCT), '− ' + fmtNum(p.kg.lost)],
-      ['is-ready', L.kgReady, fmtNum(p.kg.ready)],
-    ].map(([cls, label, v]) => h('div', { class: 'yield-row ' + cls }, h('span', null, label), h('b', { class: 'num' }, v + ' kg')))) : null);
+    p.kg && p.kg.made ? h('div', { class: 'yield is-plain' },
+      h('div', { class: 'yield-row is-ready' }, h('span', null, L.kgReady), h('b', { class: 'num' }, fmtNum(p.kg.made) + ' kg'))) : null);
 }
 
 function materialPanel(p, L) {
-  const rows = p.materials.filter((m) => m.total > 0);
+  const real = p.materials.filter((m) => m.total > 0);
   const head = h('div', { class: 'panel-title' }, L.rawMaterial);
-  if (!rows.length) return h('div', { class: 'panel glass' }, head, h('p', { class: 'hint' }, L.nothing));
-  const max = Math.max(...rows.map((m) => m.total));
+  if (!real.length) return h('div', { class: 'panel glass' }, head, h('p', { class: 'hint' }, L.nothing));
+  const max = Math.max(...real.map((m) => m.total));
+  const hint = h('p', { class: 'hint' });
+  const list = h('div');
+  const draw = (ideal) => {
+    hint.textContent = t(ideal ? 'rawIdealHint' : 'rawRealHint', { n: BATCH_LOSS_PCT });
+    list.replaceChildren(...real.map((m) => materialRow(m, ideal, max, L)));
+  };
+  draw(false);
+  // A Sheet script before 0.8.1 doesn't send both numbers.
+  const both = store.isAdmin() && real.every((m) => 'usedLoss' in m);
   return h('div', { class: 'panel glass' },
     head,
+    both ? lossSwitch(false, draw) : null,
+    both ? hint : null,
     h('div', { class: 'legend' }, h('span', null, h('i'), t('legendUsed')), h('span', null, h('i', { class: 'hatch' }), t('legendWasted'))),
-    rows.map((m) =>
-      h('div', { class: 'rrow', title: m.code + ': ' + fmtNum(m.used) + ' + ' + fmtNum(m.wasted) + ' ' + m.unit },
+    list);
+}
+
+function materialRow(real, ideal, max, L) {
+  const m = ideal ? withoutLoss(real) : real;
+  const less = round3(real.total - m.total);
+  return h('div', { class: 'rrow', title: m.code + ': ' + fmtNum(m.used) + ' + ' + fmtNum(m.wasted) + ' ' + m.unit },
         h('div', { class: 'rrow-name' }, dot(m.color), h('span', null, m.code)),
         h('div', { class: 'rrow-val num' }, fmtNum(m.total), h('small', null, ' ' + m.unit),
-          m.wasted ? h('small', null, ' · ' + L.wasted + ' ' + fmtNum(m.wasted)) : null),
-        usedWastedBar(m.used, m.wasted, max, m.color))));
+          m.wasted ? h('small', null, ' · ' + L.wasted + ' ' + fmtNum(m.wasted)) : null,
+          ideal ? h('small', null, ' · ' + t('rawLess', { qty: fmtNum(less) + ' ' + m.unit })) : null),
+        usedWastedBar(m.used, m.wasted, max, m.color));
 }
 
 function wastePanel(p, cfg, L, lang, isToday) {

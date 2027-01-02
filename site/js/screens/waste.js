@@ -1,5 +1,5 @@
 // "Waste / Spill": 1) what  2) how much  3) why -> save.
-import { h, stepper, numpad, segmented, dayPicker, noteField, linesList, toast, steps, describeEntry, dot } from '../ui.js';
+import { h, stepper, numpad, segmented, dayPicker, noteField, linesList, rawLossText, toast, steps, describeEntry, dot } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
 import { WASTE_REASONS, findMaterial, findProduct, linesForBatches, batchesKgLabel, fmtNum, round3, localYmd, materialColor, productColor } from '../recipes.js';
 import { icon, REASON_ICONS } from '../icons.js';
@@ -222,6 +222,7 @@ function materialAmount(m) {
 
 function productAmount(p, cfg) {
   const usesBox = h('div');
+  const lossHint = h('p', { class: 'hint' });
   const kgLine = h('p', { class: 'yield-line num' });
   const madeHint = h('p', { class: 'hint' });
   const nextBtn = h('button', { class: 'btn btn-primary btn-big', onclick: () => nav.go('waste/reason') });
@@ -253,6 +254,7 @@ function productAmount(p, cfg) {
     if (!(draft.batches > 0)) return; // the box was emptied to type a new number
     kgLine.textContent = batchesKgLabel(draft.batches, p, getLang());
     usesBox.replaceChildren(linesList(linesForBatches(p, draft.batches, cfg.materials), cfg));
+    lossHint.textContent = rawLossText(p, draft.batches);
   }
   draw();
   return base({
@@ -260,7 +262,7 @@ function productAmount(p, cfg) {
     heading: t('howManySpoiled'),
     headingColor: p.color,
     sub: nameOf(p),
-    body: [counter, kgLine, madeQuestion, h('div', { class: 'label' }, t('rawLost')), usesBox],
+    body: [counter, kgLine, madeQuestion, h('div', { class: 'label' }, t('rawLost')), usesBox, lossHint],
     footer: nextBtn,
   });
 }
