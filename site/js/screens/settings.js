@@ -67,7 +67,7 @@ function workerSettings() {
       youSection(),
       section(
         'cloud',
-        t('setSheet'),
+        t('setSending'),
         syncBadge(),
         h('p', { class: 'hint' }, conn.url ? t('setLastSync', { time: when(store.getSettings().lastSyncAt) }) : t('setNotConnected')),
         conn.url ? h('button', { class: 'btn', onclick: () => sync.syncNow({ pullConfig: true }).then(() => nav.replace('settings')) }, icon('cloud', 18), t('setSyncNow')) : null

@@ -36,14 +36,15 @@ export function openProductionFromEntry(entry, opts) {
 }
 
 // Product list: one big row per product, with its color on the left (also used by the waste flow).
-export function productGrid(products, onPick, selectedName) {
+// noNote: leave out the batch note, which means nothing to a sales person.
+export function productGrid(products, onPick, selectedName, noNote) {
   const grid = h('div', { class: 'plist' });
   const card = (p) =>
     h(
       'button',
       { class: 'prow glass glow' + (p.name === selectedName ? ' is-selected' : ''), style: { '--c': p.color }, onclick: () => onPick(p) },
       h('span', { class: 'prow-stripe' }),
-      h('span', null, h('div', { class: 'prow-name' }, nameOf(p)), noteOf(p) ? h('div', { class: 'prow-note' }, noteOf(p)) : null),
+      h('span', null, h('div', { class: 'prow-name' }, nameOf(p)), !noNote && noteOf(p) ? h('div', { class: 'prow-note' }, noteOf(p)) : null),
       h('span', { class: 'chev' }, icon('next', 22))
     );
   const draw = (filter) => {
@@ -74,7 +75,7 @@ export function productionPickScreen() {
           if (draft.product !== p.name) draft.batches = 1;
           draft.product = p.name;
           nav.go('production/qty');
-        }, draft.product, cfg)
+        }, draft.product)
       : [h('div', { class: 'empty' }, t('noProducts'))],
   };
 }

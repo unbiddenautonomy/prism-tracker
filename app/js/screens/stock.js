@@ -1,4 +1,4 @@
-// Admin: raw material stock.
+// Raw material stock, for the admin and the inventory role. Only the admin sets alerts.
 //   #/stock          every raw material with what's left, low ones first in a warning box
 //   #/stock/<code>   add or remove stock, set the low stock alert, recent changes
 import { h, numpad, segmented, dayPicker, noteField, toast, confirmDialog, entryBadge, dot, describeEntry, syncBadge } from '../ui.js';
@@ -14,9 +14,9 @@ import * as sync from '../sync.js';
 let draft = null; // { code, move: 'in'|'out', amount, unitMode, note, date }
 let lastFetch = { ok: null, err: '' };
 
-const qtyUnit = (v, unit) => fmtNum(v) + (unit ? ' ' + unit : '');
+export const qtyUnit = (v, unit) => fmtNum(v) + (unit ? ' ' + unit : '');
 
-function when(iso) {
+export function when(iso) {
   if (!iso) return t('never');
   const d = new Date(iso);
   const ymd = localYmd(d);
@@ -137,6 +137,16 @@ function stockCard(r, m, max) {
   );
 }
 
+// Where the numbers come from and how old they are (also on the finished products screen).
+export function showSource(el, cur) {
+  const admin = store.isAdmin();
+  const old = cur.source !== 'phone' && lastFetch.ok === false;
+  el.textContent = cur.source === 'phone' ? t('reportPhone') : t(old ? (admin ? 'stockOffline' : 'stockOfflineUser') : admin ? 'stockFromSheet' : 'stockUpdated', { time: when(cur.at) });
+  el.className = 'report-source' + (cur.source === 'phone' ? '' : old ? ' is-warn' : ' is-sheet');
+}
+
+export const nothingYet = () => t(lastFetch.ok !== false ? 'loading' : store.isAdmin() ? 'stockNoData' : 'stockNoDataUser');
+
 function listScreen() {
   const source = h('div', { class: 'report-source' });
   const box = h('div', { class: 'stack' });
@@ -146,19 +156,10 @@ function listScreen() {
     const cur = currentStock();
     if (!cur) {
       source.textContent = '';
-      box.replaceChildren(h('div', { class: 'empty' }, lastFetch.ok === false ? t('stockNoData') : t('loading')));
+      box.replaceChildren(h('div', { class: 'empty' }, nothingYet()));
       return;
     }
-    if (cur.source === 'phone') {
-      source.textContent = t('reportPhone');
-      source.className = 'report-source';
-    } else if (lastFetch.ok === false) {
-      source.textContent = t('stockOffline', { time: when(cur.at) });
-      source.className = 'report-source is-warn';
-    } else {
-      source.textContent = t('stockFromSheet', { time: when(cur.at) });
-      source.className = 'report-source is-sheet';
-    }
+    showSource(source, cur);
     const tracked = cur.rows.filter((r) => r.tracked);
     const max = Math.max(1, ...tracked.map((r) => Math.max(r.left, r.lowStock)));
     box.replaceChildren(
@@ -180,7 +181,7 @@ function listScreen() {
     flow: t('stock'),
     tone: 'blue',
     heading: t('stockTitle'),
-    sub: t('stockHelp'),
+    sub: t(store.isAdmin() ? 'stockHelp' : 'stockHelpUser'),
     body: [
       source,
       box,
@@ -316,8 +317,8 @@ function itemScreen(code) {
     pad,
     noteField(draft.note, (v) => (draft.note = v)),
     dayPicker(draft.date, (d) => (draft.date = d), t('stockWhen')),
-    alertCard(m),
-    recentList(m, cfg)
+    store.isAdmin() ? alertCard(m) : null,
+    recentList((e) => e.material === m.code, cfg, 'stock/' + encodeURIComponent(m.code))
   );
   draw();
   return {
@@ -375,10 +376,14 @@ function alertCard(m) {
   );
 }
 
-function recentList(m, cfg) {
+// Others than the admin see, and can take back today, only what they entered themselves.
+export function recentList(match, cfg, path) {
+  const admin = store.isAdmin();
+  const today = localYmd();
+  const canDelete = (e) => admin || e.date === today || localYmd(new Date(e.createdAt)) === today;
   const list = store
     .allEntries()
-    .filter((e) => e.type === 'stock' && e.material === m.code && e.status !== 'deleted')
+    .filter((e) => e.type === 'stock' && match(e) && e.status !== 'deleted' && (admin || store.isMine(e)))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
     .slice(0, 5);
   if (!list.length) return null;
@@ -397,13 +402,13 @@ function recentList(m, cfg) {
         h('div', { class: 'entry-text' }, describeEntry(e, cfg)),
         e.entered || e.note ? h('div', { class: 'entry-reason' }, [e.entered, e.note].filter(Boolean).join(' · ')) : null,
         entryBadge(e.id),
-        h('button', { class: 'btn btn-danger-outline', onclick: async () => {
+        !canDelete(e) ? null : h('button', { class: 'btn btn-danger-outline', onclick: async () => {
           const ok = await confirmDialog({ title: t('confirmDelete'), message: describeEntry(e, cfg), yes: t('yesDelete'), no: t('noKeep'), danger: true });
           if (!ok) return;
           store.deleteEntry(e.id);
           sync.syncNow();
           toast(t('deletedToast'));
-          nav.replace('stock/' + encodeURIComponent(m.code));
+          nav.replace(path);
         } }, icon('trash', 16), t('delete'))
       )
     )

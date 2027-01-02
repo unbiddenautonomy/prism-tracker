@@ -4,7 +4,7 @@
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.6.0';
+const PRISM_VERSION = '0.7.0';
 
 const TAB = {
   materials: 'Materials',
@@ -67,16 +67,44 @@ const MAX_PIN_TRIES = 5; // then that person waits LOCK_MINUTES
 const LOCK_MINUTES = 15;
 const INVITE_HOURS = 48;
 const MAX_INVITE_FAILS = 10; // wrong invite codes per hour, from all phones together
-const PIN_LENGTH = { worker: 4, sales: 4, admin: 6 };
+const pinLength_ = (role) => (role === 'admin' ? 6 : 4);
 // 'worker' is the production role (the app calls it Production). The Users tab may say Production too.
+// 'inventory' sees and changes what is in stock. One person can have several, joined with +,
+// always in this order: 'worker+sales+inventory' (the tab may say "Production, Sales"). An admin can do everything anyway.
 function roleOf_(text) {
   const v = String(text || '').trim();
   if (/^admin/i.test(v)) return 'admin';
-  if (/^sale/i.test(v)) return 'sales';
-  return 'worker';
+  const has = [['worker', /worker|product/i], ['sales', /\bsale/i], ['inventory', /inventory/i]].filter((x) => x[1].test(v)).map((x) => x[0]);
+  return has.join('+') || 'worker';
+}
+
+// Whether someone may do the work of one role: 'worker' (production), 'sales' or 'inventory'.
+function can_(user, role) {
+  return user.role === 'admin' || user.role.split('+').indexOf(role) >= 0;
+}
+
+// The recipes and lists one phone needs, and nothing that hints at the rest of the app.
+// Nobody but the admin gets names or warnings; recipes are only for production, raw
+// materials for production and inventory, their alert levels only for inventory.
+function configFor_(user) {
+  const c = readConfig_();
+  if (user && user.role === 'admin') return c;
+  c.workers = [];
+  c.warnings = [];
+  const makes = !user || can_(user, 'worker');
+  const counts = !!user && can_(user, 'inventory');
+  if (!counts) c.materials.forEach((m) => (m.lowStock = 0));
+  if (makes) return c;
+  if (!counts) c.materials = [];
+  c.products.forEach((p) => {
+    p.recipe = {};
+    p.batchNote = '';
+    p.batchNote_hi = '';
+  });
+  return c;
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -352,7 +380,7 @@ function readConfig_() {
   let workers = [];
   const wSh = ss.getSheetByName(TAB.workers);
   if (ss.getSheetByName(TAB.users)) {
-    workers = readUsers_().filter((u) => u.active && u.role === 'worker').map((u) => u.name);
+    workers = readUsers_().filter((u) => u.active && u.role !== 'admin' && can_(u, 'worker')).map((u) => u.name);
   } else if (wSh && wSh.getLastRow() > 1) {
     wSh.getRange(2, 1, wSh.getLastRow() - 1, 1).getValues().forEach((r) => {
       const n = str_(r[0]);
@@ -537,10 +565,12 @@ function refuseEntry_(e, found, who, today) {
     return '';
   }
   if (who.user.role === 'admin') return '';
-  if (e.type === 'stock' || (found && found.type === 'stock')) return 'admin-only';
-  // Batches and waste come from production people; a sales login records only sales.
-  const isSale = e.type === 'sale' || (found && found.type === 'sale');
-  if ((who.user.role === 'sales') !== !!isSale) return 'wrong-role';
+  // Stock needs the inventory role, sales the sales role, batches and waste the production role.
+  // Both what is sent and what the sheet already holds count, so an entry can't change its kind.
+  const kinds = [e.type].concat(found ? [found.type] : []);
+  const isStock = kinds.indexOf('stock') >= 0;
+  if (isStock && (!can_(who.user, 'inventory') || kinds.some((k) => k !== 'stock'))) return 'admin-only';
+  if (!isStock && !can_(who.user, kinds.indexOf('sale') >= 0 ? 'sales' : 'worker')) return 'wrong-role';
   if (!found) return '';
   const mine = found.userId ? found.userId === who.user.id : found.worker === who.user.name;
   if (!mine) return 'not-yours';
@@ -1105,7 +1135,7 @@ function nextUserId_(users) {
 
 // What a phone is told about the person logged in on it.
 function me_(u) {
-  return { id: u.id, name: u.name, name_hi: u.name_hi, role: u.role, pinLength: PIN_LENGTH[u.role] };
+  return { id: u.id, name: u.name, name_hi: u.name_hi, role: u.role, pinLength: pinLength_(u.role) };
 }
 
 function hasInvite_(u, now) {
@@ -1143,14 +1173,14 @@ function startSession_(u, req) {
   p.loggedIn = nowText_();
   p.revoked = false;
   writePhoneRow_(p);
-  return { ok: true, token, me: me_(u), config: readConfig_(), version: PRISM_VERSION };
+  return { ok: true, token, me: me_(u), config: configFor_(u), version: PRISM_VERSION };
 }
 
 // Before login: the app name and the names to tap. No PINs, no recipes.
 function hello_() {
   const people = readUsers_()
     .filter((u) => u.active && u.pin)
-    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: PIN_LENGTH[u.role] }));
+    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: pinLength_(u.role) }));
   return { ok: true, appName: readSettings_().appName, people, version: PRISM_VERSION };
 }
 
@@ -1244,7 +1274,7 @@ function join_(req) {
     const bad = checkPin_(u, pin);
     if (bad) return bad;
   } else {
-    if (!new RegExp('^\\d{' + PIN_LENGTH[u.role] + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: PIN_LENGTH[u.role] };
+    if (!new RegExp('^\\d{' + pinLength_(u.role) + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: pinLength_(u.role) };
     u.pin = pinHash_(u.id, pin);
   }
   u.invite = '';
@@ -1261,7 +1291,7 @@ function join_(req) {
 function upgrade_(req, s) {
   if (!oldPhonesAllowed_(s)) return { ok: false, error: 'login-needed' };
   const name = String(req.worker || '').trim().toLowerCase();
-  const u = readUsers_().filter((x) => x.active && x.role === 'worker' && x.name.toLowerCase() === name)[0];
+  const u = readUsers_().filter((x) => x.active && x.role !== 'admin' && can_(x, 'worker') && x.name.toLowerCase() === name)[0];
   if (!name || !u) return { ok: false, error: 'login-needed' };
   return startSession_(u, req);
 }
@@ -1315,11 +1345,12 @@ function savePerson_(req, who) {
   // There must always be someone who can get in as admin.
   const admins = users.filter((x) => x !== u && x.role === 'admin' && x.active).length + (next.role === 'admin' && next.active ? 1 : 0);
   if (!admins) return { ok: false, error: 'last-admin' };
-  // A role change asks for a new PIN of the new length.
-  const roleChanged = !!u && oldRole !== next.role;
+  // Becoming an admin, or stopping being one, asks for a new PIN of the new length. Adding or
+  // removing Production, Sales or Inventory does not: the phone shows the right screens at its next sync.
+  const roleChanged = !!u && oldRole !== next.role && pinLength_(oldRole) !== pinLength_(next.role);
   if (roleChanged) next.pin = '';
   writeUser_(next);
-  // Switched off or made a worker: every phone they are on stops working at once.
+  // Switched off, or made or unmade an admin: every phone they are on stops working at once.
   if (!next.active || roleChanged) {
     readPhoneRows_()
       .filter((p) => p.userId === next.id && p.token)
@@ -1409,6 +1440,7 @@ function doPost(e) {
         return json_({ ok: false, error: 'login-needed' });
       }
       if (ADMIN_ACTIONS.indexOf(a) >= 0 && who.user.role !== 'admin') return json_({ ok: false, error: 'admin-only', me: me_(who.user) });
+      if (a === 'stock' && !can_(who.user, 'inventory')) return json_({ ok: false, error: 'admin-only', me: me_(who.user) });
       out = runAction_(a, req, who);
       if (out && out.ok) out.me = me_(who.user);
     }
@@ -1428,10 +1460,7 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
   }
-  if (a === 'stock') {
-    const config = readConfig_();
-    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
-  }
+  if (a === 'stock') return stockAnswer_(who);
   if (a === 'planning') return planningAnswer_();
   if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
@@ -1455,6 +1484,29 @@ function runAction_(a, req, who) {
   if (a === 'saveCustomer') return withLock_(() => saveCustomer_(req));
   if (a === 'deleteCustomer') return withLock_(() => deleteCustomer_(req));
   return { ok: false, error: 'unknown-action' };
+}
+
+// Inventory: what is left of every raw material and every finished product. Only the admin
+// is told how it got there (made, sold, spoiled); others get what came in and went out.
+function stockAnswer_(who) {
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const sales = tabRows_('sales', SALE_HEADERS).map((r) => ({
+    type: 'sale',
+    date: str_(r[0]),
+    time: str_(r[1]),
+    product: str_(r[2]),
+    qty: Number(r[3]) || 0,
+    unit: str_(r[4]),
+    status: str_(r[9]).toUpperCase() === 'DELETED' ? 'deleted' : 'ok',
+  }));
+  let stock = stockNow_(all, config);
+  let finished = computeFinished(all.concat(sales), normalizeConfig(config));
+  if (who.user.role !== 'admin') {
+    stock = stock.map(inOutOnly);
+    finished = finished.map(inOutOnly);
+  }
+  return { ok: true, stock, finished, config: configFor_(who.user), today: todayText_() };
 }
 
 // Month or year report (admin only: 'report' is in ADMIN_ACTIONS, checked in doPost).
@@ -1489,6 +1541,7 @@ function handleSync_(req, who) {
       const p = who.phone;
       p.lastSync = nowText_();
       p.worker = who.user.name;
+      p.role = who.user.role;
       if (req.phone) p.phone = String(req.phone).slice(0, 60);
       if (req.appVersion) p.appVersion = String(req.appVersion).slice(0, 20);
       writePhoneRow_(p);
@@ -1506,9 +1559,9 @@ function handleSync_(req, who) {
   } finally {
     lock.releaseLock();
   }
-  const out = { ok: true, saved: res.saved, rejected: res.rejected, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
+  const out = { ok: true, saved: res.saved, rejected: res.rejected, config: configFor_(who && who.user), version: PRISM_VERSION, serverTime: new Date().toISOString() };
   // Customer names and sale units for the sales screens. Never any price.
-  if (who && who.user.role !== 'worker') out.sales = salesLists_();
+  if (who && can_(who.user, 'sales')) out.sales = salesLists_();
   return out;
 }
 

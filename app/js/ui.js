@@ -281,7 +281,7 @@ export function describeEntry(e, config) {
   if (e.type === 'production') return t('sumProduction', { batches: batchesKgLabel(e.batches, product, lang), product: pName });
   if (e.type === 'stock') {
     const m = findMaterial(config, e.material);
-    return t(e.move === 'out' ? 'sumStockOut' : 'sumStockIn', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), material: m ? nameOf(m) : e.material });
+    return t(e.move === 'out' ? 'sumStockOut' : 'sumStockIn', { qty: fmtNum(e.qty) + ' ' + (e.unit || ''), material: m ? nameOf(m) : e.material || pName });
   }
   if (e.material) {
     const m = findMaterial(config, e.material);

@@ -17,6 +17,7 @@ import { logScreen } from './screens/log.js';
 import { reportScreen } from './screens/report-view.js';
 import { settingsScreen } from './screens/settings.js';
 import { stockScreen } from './screens/stock.js';
+import { finishedScreen } from './screens/finished.js';
 import { recipesScreen } from './screens/recipes.js';
 import { salePickScreen, saleQtyScreen, salesLogScreen } from './screens/sale.js';
 import { pricesScreen, clearPrices } from './screens/prices.js';
@@ -44,6 +45,7 @@ const ROUTES = {
   report: () => reportScreen(),
   settings: () => settingsScreen(),
   stock: (a) => stockScreen(a),
+  finished: (a) => finishedScreen(a),
   recipes: (a) => recipesScreen(a),
   sale: (a) => (a[0] === 'qty' ? saleQtyScreen() : salePickScreen()),
   saleslog: () => salesLogScreen(),
@@ -62,13 +64,20 @@ const ROUTES = {
 // Screens that need no login, and screens only an admin may open.
 const BEFORE_LOGIN = ['connect', 'who', 'join'];
 const PLANNING = ['planning', 'plansettings', 'alerts', 'reorder', 'forecast', 'priority', 'losses', 'count'];
-const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'].concat(PLANNING);
-// Of those, the ones that ask for the admin's PIN again after a while.
-const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'].concat(PLANNING);
-// Screens for logging batches and waste: not for a sales login.
+const ADMIN_ONLY = ['report', 'recipes', 'people', 'inventory', 'factory', 'prices'].concat(PLANNING);
+// The ones that ask for the admin's PIN again after a while.
+const ADMIN_LOCKED = ['report', 'stock', 'finished', 'recipes', 'people', 'inventory', 'prices'].concat(PLANNING);
+// Screens for logging batches and waste: only with the production role.
 const PRODUCTION_ONLY = ['production', 'waste', 'log'];
-// Screens for recording sales: not for a production login.
+// Screens for recording sales: only with the sales role.
 const SALES_ONLY = ['sale', 'saleslog'];
+// What is in stock: only with the inventory role.
+const INVENTORY_ONLY = ['stock', 'finished'];
+const mayOpen = (name) =>
+  (ADMIN_ONLY.indexOf(name) < 0 || store.isAdmin()) &&
+  (PRODUCTION_ONLY.indexOf(name) < 0 || store.can('worker')) &&
+  (SALES_ONLY.indexOf(name) < 0 || store.can('sales')) &&
+  (INVENTORY_ONLY.indexOf(name) < 0 || store.can('inventory'));
 // Homes: a flow's "Done" comes back to the one it started from.
 const HOMES = ['home', 'factory', 'sales'];
 
@@ -147,15 +156,7 @@ function render() {
     nav.replace('home');
     return;
   }
-  if (ADMIN_ONLY.indexOf(route.name) >= 0 && !store.isAdmin()) {
-    nav.replace('home');
-    return;
-  }
-  if (PRODUCTION_ONLY.indexOf(route.name) >= 0 && store.role() === 'sales') {
-    nav.replace('home');
-    return;
-  }
-  if (SALES_ONLY.indexOf(route.name) >= 0 && store.role() === 'worker') {
+  if (!mayOpen(route.name)) {
     nav.replace('home');
     return;
   }
@@ -164,10 +165,11 @@ function render() {
   let view;
   try {
     // Admin screens ask for the admin's own PIN again after a while without use.
-    if (ADMIN_LOCKED.indexOf(route.name) >= 0 && !lock.isUnlocked()) {
+    const locked = store.isAdmin() && ADMIN_LOCKED.indexOf(route.name) >= 0;
+    if (locked && !lock.isUnlocked()) {
       view = lock.recheckScreen(location.hash.replace(/^#\/?/, ''), (path) => nav.replace(path));
     } else {
-      if (ADMIN_LOCKED.indexOf(route.name) >= 0) lock.keepUnlocked();
+      if (locked) lock.keepUnlocked();
       view = fn(route.args);
     }
   } catch (err) {
@@ -200,7 +202,7 @@ function statusInfo(st) {
     case 'sending':
       return { cls: 'sending', text: t('stSending') };
     case 'error':
-      return { cls: 'error', text: errorText(String(st.error || '')) };
+      return { cls: 'error', text: store.isAdmin() ? errorText(String(st.error || '')) : t('stErrUser') };
     case 'waiting':
       // Nothing waiting = nothing lost, even if the sheet couldn't be reached just now.
       return st.pending ? { cls: 'waiting', text: t('stWaiting', { n: st.pending }) } : { cls: 'ok', text: t('stOk') };
@@ -272,9 +274,7 @@ async function boot() {
     if (!store.isAdmin()) clearPrices(); // prices are never left in memory for the next login
     if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset(store.sheetConnection().key ? 'who' : 'join');
     else if (loggedIn && r === 'home') render();
-    else if (PRODUCTION_ONLY.indexOf(r) >= 0 && store.role() === 'sales') nav.reset('home');
-    else if (SALES_ONLY.indexOf(r) >= 0 && store.role() === 'worker') nav.reset('home');
-    else if (ADMIN_ONLY.indexOf(r) >= 0 && !store.isAdmin()) nav.reset('home');
+    else if (loggedIn && !mayOpen(r)) nav.reset('home');
   });
   sync.onConfigChange(() => {
     // New recipes/workers arrived from the sheet: redraw pick lists, but never a half-filled form.

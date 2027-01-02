@@ -143,7 +143,7 @@ function productPick() {
           draft.product = p.name;
           draft.kind = 'product';
           nav.go('waste/amount');
-        }, draft.product, cfg)
+        }, draft.product)
       : [h('div', { class: 'empty' }, t('noProducts'))],
   });
 }

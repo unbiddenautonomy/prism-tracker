@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks that a logged-in phone moves to a new version by itself, and that an invite is
-# used in the installed app (under a minute).
+# used in the installed app, and what each role sees (about a minute).
 # Needs Node and Playwright with Chromium. Uses the pretend sheet; nothing touches Google.
 #   bash tools/update-test/run.sh [folder with the build that is live now]
 set -euo pipefail
@@ -28,7 +28,10 @@ until curl -fs -o /dev/null "http://localhost:$PORT/"; do sleep 0.2; done
 
 node "$HERE/invite.js" "http://localhost:$PORT/" &
 INVITE=$!
+node "$HERE/roles.js" "http://localhost:$PORT/" &
+ROLES=$!
 OK=0
 node "$HERE/test.js" "$WORK" "${1:-}" || OK=1
 wait $INVITE || OK=1
+wait $ROLES || OK=1
 exit $OK

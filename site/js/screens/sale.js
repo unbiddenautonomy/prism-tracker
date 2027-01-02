@@ -3,7 +3,7 @@
 // the sheet looks the price up when the sale arrives, and only the admin's
 // Prices screen can read it.
 import { h, dayPicker, noteField, toast, describeEntry, entryBadge, confirmDialog, syncBadge } from '../ui.js';
-import { t, getLang, nameOf, noteOf } from '../i18n.js';
+import { t, getLang, nameOf } from '../i18n.js';
 import { findProduct, localYmd, shortDate, productColor, fmtNum } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
@@ -44,7 +44,7 @@ export function openSaleFromEntry(entry, opts) {
 export function oldSheetNote() {
   const s = store.getSettings();
   if (!store.sheetConnection().url || !s.lastSyncAt || store.sheetTakesSales()) return null;
-  return h('div', { class: 'warn-box' }, t('saleOldSheet'));
+  return h('div', { class: 'warn-box' }, t(store.isAdmin() ? 'saleOldSheet' : 'saleWaiting'));
 }
 
 export function salePickScreen() {
@@ -58,7 +58,7 @@ export function salePickScreen() {
       ? productGrid(cfg.products, (p) => {
           draft.product = p.name;
           nav.go('sale/qty');
-        }, draft.product)
+        }, draft.product, true)
       : [h('div', { class: 'empty' }, t('noProducts'))],
   };
 }
@@ -142,7 +142,6 @@ export function saleQtyScreen() {
     tone: 'blue',
     heading: nameOf(product),
     headingColor: product.color,
-    sub: noteOf(product),
     body: [
       oldSheetNote(),
       h('label', { class: 'field' }, h('span', { class: 'label' }, t('saleHowMuch')),

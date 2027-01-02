@@ -406,6 +406,64 @@ export function computeStock(entries, config, date) {
   });
 }
 
+// ---- Finished products, in kg ----
+// left = made (after the loss while making) + added by hand - sold - spoiled - removed by hand.
+// A stock entry whose "Entered as" starts with "Opening count" says what was on the shelf at
+// that moment: counting starts there and anything earlier is left out. Without one, every
+// entry counts from the beginning.
+// A spoiled batch takes kg off only if it was recorded as made. A sale in another unit than
+// kg can't be taken off: it is kept apart in 'other' ({ bag: 10 }) so the admin can be told.
+const isOpeningCount = (e) => e.type === 'stock' && e.move !== 'out' && /^opening count/i.test(String(e.entered || ''));
+
+export function computeFinished(entries, config) {
+  const rows = {};
+  const out = ((config && config.products) || []).map((p) => (rows[p.name] = { name: p.name, product: p, made: 0, sold: 0, spoiled: 0, added: 0, removed: 0, left: 0, other: {} }));
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && !e.material && rows[e.product]);
+  const start = {};
+  live.forEach((e) => {
+    if (isOpeningCount(e) && !(start[e.product] > entryKey(e))) start[e.product] = entryKey(e);
+  });
+  live.forEach((e) => {
+    const r = rows[e.product];
+    if (e.product in start && entryKey(e) < start[e.product]) return;
+    const add = (k, kg) => (r[k] = round3(r[k] + (Number(kg) || 0)));
+    if (e.type === 'production') add('made', batchYield(r.product, e.batches).ready);
+    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).ready);
+    else if (e.type === 'stock') add(e.move === 'out' ? 'removed' : 'added', e.qty);
+    else if (e.type === 'sale') {
+      const unit = String(e.unit || 'kg').trim();
+      if (/^kgs?$/i.test(unit)) add('sold', e.qty);
+      else r.other[unit] = round3((r.other[unit] || 0) + (Number(e.qty) || 0));
+    }
+  });
+  out.forEach((r) => {
+    delete r.product;
+    finishFinishedRow(r);
+  });
+  return out;
+}
+
+export function finishFinishedRow(r) {
+  r.left = round3(r.made + r.added - r.sold - r.spoiled - r.removed);
+  return r;
+}
+
+// A stock row (raw material or finished product) that only says what came in, what went
+// out and what is left, for people who shouldn't learn about batches, waste or sales.
+export function inOutOnly(r) {
+  const x = Object.assign({}, r);
+  const sum = (o, keys) => round3(keys.reduce((t, k) => t + (Number(o[k]) || 0), 0));
+  const fold = (o) => {
+    o.added = sum(o, ['added', 'made']);
+    o.removed = sum(o, ['removed', 'used', 'wasted', 'sold', 'spoiled']);
+    ['made', 'used', 'wasted', 'sold', 'spoiled'].forEach((k) => k in o && (o[k] = 0));
+  };
+  fold(x);
+  if (x.day) fold((x.day = Object.assign({}, x.day)));
+  if (x.other) x.other = {};
+  return x;
+}
+
 // ---- Stock planning (days left, safety stock, reorder point, order size) ----
 // Standard inventory formulas, worked out from what the factory really used:
 //   average daily use d and its spread s over the last `historyDays` days
