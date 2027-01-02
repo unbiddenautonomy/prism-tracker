@@ -66,6 +66,34 @@ function status(p) {
   return { cls: on ? 'is-ok' : '', text: on ? t('peoplePhones', { n: on }) : t('peopleNoPhone') };
 }
 
+const ROLE_WORDS = { worker: 'roleWorker', sales: 'roleSales', admin: 'roleAdmin' };
+const roleNames = (role) => role.split('+').map((r) => t(ROLE_WORDS[r] || 'roleWorker')).join(' + ');
+
+// Production and Sales can be on together. Admin stands alone: it opens everything.
+function rolePicker(current, onPick) {
+  let on = current.split('+');
+  const wrap = h('div', { class: 'seg seg-many', role: 'group', 'aria-label': t('peopleRole') });
+  const buttons = Object.keys(ROLE_WORDS).map((r) => h('button', { class: 'seg-btn', onclick: () => tap(r) }));
+  function tap(r) {
+    if (r === 'admin') on = ['admin'];
+    else if (on.indexOf(r) < 0) on = on.filter((x) => x !== 'admin').concat([r]);
+    else if (on.length > 1) on = on.filter((x) => x !== r); // at least one stays on
+    draw();
+    onPick(['worker', 'sales', 'admin'].filter((x) => on.indexOf(x) >= 0).join('+'));
+  }
+  function draw() {
+    Object.keys(ROLE_WORDS).forEach((r, i) => {
+      const yes = on.indexOf(r) >= 0;
+      buttons[i].classList.toggle('is-selected', yes);
+      buttons[i].setAttribute('aria-pressed', String(yes));
+      buttons[i].replaceChildren(...(yes ? [icon('check', 16, 2.25)] : []), t(ROLE_WORDS[r]));
+    });
+  }
+  draw();
+  wrap.append(...buttons);
+  return wrap;
+}
+
 export function peopleScreen(args) {
   const which = args && args[0];
   if (which) return personScreen(which);
@@ -79,7 +107,7 @@ export function peopleScreen(args) {
         return h('button', { class: 'person glass glow' + (p.active ? '' : ' is-dim'), onclick: () => nav.go('people/' + encodeURIComponent(p.id)) },
           h('span', { class: 'avatar' }, icon('user', 22)),
           h('span', { class: 'person-text' },
-            h('span', null, nameOf(p), h('span', { class: 'role-badge' }, t(p.role === 'admin' ? 'roleAdmin' : p.role === 'sales' ? 'roleSales' : 'roleWorker'))),
+            h('span', null, nameOf(p), h('span', { class: 'role-badge' }, roleNames(p.role))),
             h('small', { class: 'person-status ' + st.cls }, st.text)),
           h('span', { class: 'chev' }, icon('next', 20)));
       }),
@@ -165,7 +193,13 @@ function personScreen(id) {
       msg.className = 'test-result is-bad';
       return;
     }
-    if (p && p.role !== draft.role) {
+    if (draft.role === 'worker+sales' && !store.sheetTakesBothRoles()) {
+      msg.textContent = t('peopleBothOldSheet');
+      msg.className = 'test-result is-bad';
+      return;
+    }
+    // Only becoming (or no longer being) an admin needs a new PIN. A Sheet script before 0.7.0 asks for one every time.
+    if (p && p.role !== draft.role && (!store.sheetTakesBothRoles() || p.role === 'admin' || draft.role === 'admin')) {
       const ok = await confirmDialog({ title: t('peopleRoleTitle'), message: t('peopleRoleConfirm'), yes: t('save'), no: t('cancel') });
       if (!ok) return;
     }
@@ -188,7 +222,8 @@ function personScreen(id) {
     h('label', { class: 'field' }, h('span', { class: 'label' }, t('peopleName')), nameInput),
     h('label', { class: 'field' }, h('span', { class: 'label' }, t('peopleNameHi')), hiInput),
     h('div', { class: 'field' }, h('div', { class: 'label' }, t('peopleRole')),
-      segmented([{ value: 'worker', label: t('roleWorker') }, { value: 'sales', label: t('roleSales') }, { value: 'admin', label: t('roleAdmin') }], draft.role, (v) => (draft.role = v))),
+      rolePicker(draft.role, (v) => (draft.role = v)),
+      h('p', { class: 'hint' }, t('peopleRoleHelp'))),
     isNew ? null : h('div', { class: 'field' }, h('div', { class: 'label' }, t('peopleActive')),
       segmented([{ value: true, label: t('peopleOn') }, { value: false, label: t('peopleOffShort') }], draft.active, (v) => (draft.active = v))),
     msg,

@@ -1,6 +1,8 @@
 // Home. What it shows depends on the login's role:
 //   production (role 'worker'): Batches made, Waste / Spill, Today's entries.
-//   sales: the sales home.
+//   sales: New sale, Today's sales.
+//   both: one home with the buttons of both.
+//   Nobody but the admin is shown a role name, so nothing hints that other roles exist.
 //   admin: a search box, five sections (Production, Inventory, Sales, Reports, Planning),
 //          then People and Settings. Planning shows how many smart alerts need a look.
 // An admin who opens Production or Sales gets the very same screen those people see.
@@ -30,11 +32,6 @@ function action(o) {
   );
 }
 
-function roleLabel() {
-  const r = store.role();
-  return t(r === 'admin' ? 'roleAdmin' : r === 'sales' ? 'roleSales' : 'roleWorker');
-}
-
 function hello() {
   const me = store.currentUser() || { name: '' };
   return h(
@@ -44,7 +41,7 @@ function hello() {
     h('div', { class: 'hello-text' },
       h('div', { class: 'eyebrow' }, prettyDate(localYmd(), getLang())),
       h('div', { class: 'hello-name' }, t('hello', { name: nameOf(me) }))),
-    h('span', { class: 'role-badge' }, roleLabel())
+    store.isAdmin() ? h('span', { class: 'role-badge' }, t('roleAdmin')) : null
   );
 }
 
@@ -55,42 +52,33 @@ function asSection(view, title, tone) {
   return Object.assign(view, { flow: title, heading: title, tone, back: undefined });
 }
 
-function productionHome() {
+function productionActions() {
   const n = store.todayEntries().length;
-  return {
-    flow: store.getConfig().appName,
-    tone: 'slate',
-    back: false,
-    body: [
-      store.isAdmin() ? null : hello(),
-      h(
-        'div',
-        { class: 'actions' },
-        action({ color: '#00F5A0', icon: 'flask', title: t('tileProduction'), sub: t('tileProductionSub'), onclick: startProduction }),
-        action({ color: '#FF9F00', icon: 'drop', title: t('tileWaste'), sub: t('tileWasteSub'), onclick: startWaste }),
-        action({ color: '#3D8BFF', icon: 'list', title: t('tileLog'), sub: n ? t('todayCount', { n }) : t('tileLogSub'), badge: n, onclick: () => nav.go('log') })
-      ),
-      syncBadge(),
-      store.isAdmin() ? null : settingsButton(),
-    ],
-  };
+  return [
+    action({ color: '#00F5A0', icon: 'flask', title: t('tileProduction'), sub: t('tileProductionSub'), onclick: startProduction }),
+    action({ color: '#FF9F00', icon: 'drop', title: t('tileWaste'), sub: t('tileWasteSub'), onclick: startWaste }),
+    action({ color: '#3D8BFF', icon: 'list', title: t('tileLog'), sub: n ? t('todayCount', { n }) : t('tileLogSub'), badge: n, onclick: () => nav.go('log') }),
+  ];
 }
 
-function salesHome() {
+function salesActions() {
   const n = store.todayEntries('sale').length;
+  return [
+    action({ color: '#22D3EE', icon: 'box', title: t('tileSale'), sub: t('tileSaleSub'), onclick: startSale }),
+    action({ color: '#3D8BFF', icon: 'list', title: t('tileSalesLog'), sub: n ? t('salesCount', { n }) : t('tileLogSub'), badge: n, onclick: () => nav.go('saleslog') }),
+  ];
+}
+
+// The home of everyone but the admin, and the admin's Production and Sales sections.
+function workHome(production, sales) {
   return {
     flow: store.getConfig().appName,
     tone: 'slate',
     back: false,
     body: [
       store.isAdmin() ? null : hello(),
-      oldSheetNote(),
-      h(
-        'div',
-        { class: 'actions' },
-        action({ color: '#22D3EE', icon: 'box', title: t('tileSale'), sub: t('tileSaleSub'), onclick: startSale }),
-        action({ color: '#3D8BFF', icon: 'list', title: t('tileSalesLog'), sub: n ? t('salesCount', { n }) : t('tileLogSub'), badge: n, onclick: () => nav.go('saleslog') })
-      ),
+      sales ? oldSheetNote() : null,
+      h('div', { class: 'actions' }, production ? productionActions() : null, sales ? salesActions() : null),
       syncBadge(),
       store.isAdmin() ? null : settingsButton(),
     ],
@@ -145,13 +133,12 @@ function adminHome() {
 }
 
 export function homeScreen() {
-  const r = store.role();
-  return r === 'admin' ? adminHome() : r === 'sales' ? salesHome() : productionHome();
+  return store.isAdmin() ? adminHome() : workHome(store.can('worker'), store.can('sales'));
 }
 
 // Admin only: the production people's home, as they see it.
 export function factoryScreen() {
-  return asSection(productionHome(), t('secProduction'), 'green');
+  return asSection(workHome(true, false), t('secProduction'), 'green');
 }
 
 // Sales people land here from Home; the admin opens it as a section.
@@ -160,7 +147,7 @@ export function salesScreen() {
     nav.replace('home');
     return null;
   }
-  return asSection(salesHome(), t('secSales'), 'blue');
+  return asSection(workHome(false, true), t('secSales'), 'blue');
 }
 
 // Admin only: raw material stock and recipes.

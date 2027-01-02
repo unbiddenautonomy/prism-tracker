@@ -1605,7 +1605,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.6.0';
+const PRISM_VERSION = '0.7.0';
 
 const TAB = {
   materials: 'Materials',
@@ -1668,13 +1668,41 @@ const MAX_PIN_TRIES = 5; // then that person waits LOCK_MINUTES
 const LOCK_MINUTES = 15;
 const INVITE_HOURS = 48;
 const MAX_INVITE_FAILS = 10; // wrong invite codes per hour, from all phones together
-const PIN_LENGTH = { worker: 4, sales: 4, admin: 6 };
+const PIN_LENGTH = { worker: 4, sales: 4, 'worker+sales': 4, admin: 6 };
 // 'worker' is the production role (the app calls it Production). The Users tab may say Production too.
+// One person can have both: 'worker+sales' (the tab may say "Production, Sales"). An admin can do everything anyway.
 function roleOf_(text) {
   const v = String(text || '').trim();
   if (/^admin/i.test(v)) return 'admin';
-  if (/^sale/i.test(v)) return 'sales';
-  return 'worker';
+  const sales = /\bsale/i.test(v);
+  if (sales && /worker|product/i.test(v)) return 'worker+sales';
+  return sales ? 'sales' : 'worker';
+}
+
+// Whether someone may do the work of one role: 'worker' (production) or 'sales'.
+function can_(user, role) {
+  return user.role === 'admin' || user.role.split('+').indexOf(role) >= 0;
+}
+
+// The recipes and lists one phone needs, and nothing that hints at the rest of the app.
+// The admin gets everything; a production login no alert levels, names or warnings;
+// a login with only sales just the products to pick from.
+function configFor_(user) {
+  const c = readConfig_();
+  if (user && user.role === 'admin') return c;
+  c.workers = [];
+  c.warnings = [];
+  if (!user || can_(user, 'worker')) {
+    c.materials.forEach((m) => (m.lowStock = 0));
+    return c;
+  }
+  c.materials = [];
+  c.products.forEach((p) => {
+    p.recipe = {};
+    p.batchNote = '';
+    p.batchNote_hi = '';
+  });
+  return c;
 }
 // Actions only an admin's login may use. Everything else needs any login.
 const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
@@ -1953,7 +1981,7 @@ function readConfig_() {
   let workers = [];
   const wSh = ss.getSheetByName(TAB.workers);
   if (ss.getSheetByName(TAB.users)) {
-    workers = readUsers_().filter((u) => u.active && u.role === 'worker').map((u) => u.name);
+    workers = readUsers_().filter((u) => u.active && u.role !== 'admin' && can_(u, 'worker')).map((u) => u.name);
   } else if (wSh && wSh.getLastRow() > 1) {
     wSh.getRange(2, 1, wSh.getLastRow() - 1, 1).getValues().forEach((r) => {
       const n = str_(r[0]);
@@ -2139,9 +2167,9 @@ function refuseEntry_(e, found, who, today) {
   }
   if (who.user.role === 'admin') return '';
   if (e.type === 'stock' || (found && found.type === 'stock')) return 'admin-only';
-  // Batches and waste come from production people; a sales login records only sales.
+  // Batches and waste need the production role, sales the sales role. Some people have both.
   const isSale = e.type === 'sale' || (found && found.type === 'sale');
-  if ((who.user.role === 'sales') !== !!isSale) return 'wrong-role';
+  if (!can_(who.user, isSale ? 'sales' : 'worker')) return 'wrong-role';
   if (!found) return '';
   const mine = found.userId ? found.userId === who.user.id : found.worker === who.user.name;
   if (!mine) return 'not-yours';
@@ -2744,7 +2772,7 @@ function startSession_(u, req) {
   p.loggedIn = nowText_();
   p.revoked = false;
   writePhoneRow_(p);
-  return { ok: true, token, me: me_(u), config: readConfig_(), version: PRISM_VERSION };
+  return { ok: true, token, me: me_(u), config: configFor_(u), version: PRISM_VERSION };
 }
 
 // Before login: the app name and the names to tap. No PINs, no recipes.
@@ -2862,7 +2890,7 @@ function join_(req) {
 function upgrade_(req, s) {
   if (!oldPhonesAllowed_(s)) return { ok: false, error: 'login-needed' };
   const name = String(req.worker || '').trim().toLowerCase();
-  const u = readUsers_().filter((x) => x.active && x.role === 'worker' && x.name.toLowerCase() === name)[0];
+  const u = readUsers_().filter((x) => x.active && x.role !== 'admin' && can_(x, 'worker') && x.name.toLowerCase() === name)[0];
   if (!name || !u) return { ok: false, error: 'login-needed' };
   return startSession_(u, req);
 }
@@ -2916,11 +2944,12 @@ function savePerson_(req, who) {
   // There must always be someone who can get in as admin.
   const admins = users.filter((x) => x !== u && x.role === 'admin' && x.active).length + (next.role === 'admin' && next.active ? 1 : 0);
   if (!admins) return { ok: false, error: 'last-admin' };
-  // A role change asks for a new PIN of the new length.
-  const roleChanged = !!u && oldRole !== next.role;
+  // Becoming an admin, or stopping being one, asks for a new PIN of the new length. Adding or
+  // removing Production or Sales does not: the phone shows the right screens at its next sync.
+  const roleChanged = !!u && oldRole !== next.role && PIN_LENGTH[oldRole] !== PIN_LENGTH[next.role];
   if (roleChanged) next.pin = '';
   writeUser_(next);
-  // Switched off or made a worker: every phone they are on stops working at once.
+  // Switched off, or made or unmade an admin: every phone they are on stops working at once.
   if (!next.active || roleChanged) {
     readPhoneRows_()
       .filter((p) => p.userId === next.id && p.token)
@@ -3090,6 +3119,7 @@ function handleSync_(req, who) {
       const p = who.phone;
       p.lastSync = nowText_();
       p.worker = who.user.name;
+      p.role = who.user.role;
       if (req.phone) p.phone = String(req.phone).slice(0, 60);
       if (req.appVersion) p.appVersion = String(req.appVersion).slice(0, 20);
       writePhoneRow_(p);
@@ -3107,9 +3137,9 @@ function handleSync_(req, who) {
   } finally {
     lock.releaseLock();
   }
-  const out = { ok: true, saved: res.saved, rejected: res.rejected, config: readConfig_(), version: PRISM_VERSION, serverTime: new Date().toISOString() };
+  const out = { ok: true, saved: res.saved, rejected: res.rejected, config: configFor_(who && who.user), version: PRISM_VERSION, serverTime: new Date().toISOString() };
   // Customer names and sale units for the sales screens. Never any price.
-  if (who && who.user.role !== 'worker') out.sales = salesLists_();
+  if (who && can_(who.user, 'sales')) out.sales = salesLists_();
   return out;
 }
 

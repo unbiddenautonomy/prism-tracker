@@ -52,7 +52,7 @@ function problem(err) {
 export function connectScreen() {
   const conn = store.sheetConnection();
   const urlInput = h('input', { class: 'input mono', type: 'url', placeholder: 'https://script.google.com/macros/s/…/exec', value: conn.url, autocomplete: 'off' });
-  const keyInput = h('input', { class: 'input mono', type: 'text', value: conn.key, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+  const keyInput = h('input', { class: 'input mono', type: 'text', value: store.knownPeople().length ? '' : conn.key, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
   const result = h('div', { class: 'test-result', role: 'status' });
   const go = async (url, key) => {
     if (!url || !key) {
@@ -67,7 +67,8 @@ export function connectScreen() {
       nav.go('join');
       return;
     }
-    store.updateSettings({ sheetUrl: url, sheetKey: key });
+    // Whoever has the secret key may see every name again.
+    store.updateSettings({ sheetUrl: url, sheetKey: key, known: [] });
     result.textContent = t('setTesting');
     result.className = 'test-result';
     try {
@@ -111,12 +112,15 @@ export function whoScreen(args) {
       list.replaceChildren(h('div', { class: 'empty' }, t('loading')));
       return;
     }
-    if (!people.length) {
-      list.replaceChildren(h('div', { class: 'empty' }, t('loginNobody')));
+    // Only people who have used this phone; everyone else comes in with a code.
+    const known = store.knownPeople();
+    const shown = known.length ? people.filter((p) => known.indexOf(p.id) >= 0) : people;
+    if (!shown.length) {
+      list.replaceChildren(h('div', { class: 'empty' }, t(known.length ? 'loginNeedCode' : 'loginNobody')));
       return;
     }
     list.replaceChildren(
-      ...people.map((p) =>
+      ...shown.map((p) =>
         h('button', { class: 'person glass glow', onclick: () => nav.go('who/' + encodeURIComponent(p.id)) },
           h('span', { class: 'avatar' }, icon('user', 22)), nameOf(p), h('span', { class: 'chev' }, icon('next', 20)))
       )
@@ -156,7 +160,7 @@ export function whoScreen(args) {
         nav.go('join');
       } }, icon('key', 18), t('haveInvite')),
       store.pendingEntries().length ? h('p', { class: 'hint' }, t('loginWaiting', { n: store.pendingEntries().length })) : null,
-      h('button', { class: 'btn-link', onclick: () => nav.go('connect') }, t('connectChange')),
+      store.knownPeople().length ? null : h('button', { class: 'btn-link', onclick: () => nav.go('connect') }, t('connectChange')),
     ],
   };
 }

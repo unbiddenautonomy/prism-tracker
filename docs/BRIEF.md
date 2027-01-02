@@ -1,13 +1,13 @@
 # Prism: project brief
 
-Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 30 Dec 2026 (app and Sheet script **0.6.0**).
+Read this first. It is the one page needed to pick the project up cold. Keep it current: when something here changes, change it in the same PR. Last checked against the code on 2 Jan 2027 (app and Sheet script **0.7.0**).
 
 ## What it is
 
 A production tracker for a small chemical factory in India. Two Hindi-speaking workers and an owner/admin use it on their phones.
 
 - **One app, one link, a login per phone** (0.4.0). Each phone logs in once with a name and PIN and stays logged in, through app updates too. The role from the login decides the screens, and the Sheet checks the role on every request. See [LOGIN-AND-ROLES.md](LOGIN-AND-ROLES.md).
-- **Three roles (0.5.0): Production, Sales, Admin.** What a phone shows depends on the role. See [SALES-AND-PRICES.md](SALES-AND-PRICES.md).
+- **Three roles (0.5.0): Production, Sales, Admin.** What a phone shows depends on the role. One person can have both Production and Sales (0.7.0). See [SALES-AND-PRICES.md](SALES-AND-PRICES.md).
 - **Sales people:** record **sales** (product, quantity, customer, date). They never enter or see a price.
 - **Production people** (the `worker` role): log **batches made** (raw material use is worked out from the recipe) and **waste / spills**, and change or delete their own entries the same day. Offline-first.
 - **Admin:** a home with four sections, **Production**, **Inventory** (stock and recipes), **Sales** and **Reports**, plus **Prices** (selling price and cost per product, cost per raw material, a customer's own prices) and People. Production and Sales open the same screens those people see. In short: everything a worker can do, plus **Reports** (Day, Month and Year), **raw material stock** (add/remove in kg or containers, low-stock alerts), **Recipes** and **People** (add people, WhatsApp invite links, revoke phones). Nobody can sign themselves up.
@@ -24,6 +24,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 ## Standing rules
 
+- **No user may be aware that anything outside their view exists** (owner, 2 Jan 2027): no role names, hints or "admin only" messages on a production or sales phone, and the Sheet doesn't send it either. The checklist is in [SALES-AND-PRICES.md](SALES-AND-PRICES.md).
 - **Only this repo.** Don't touch Nachi's other repos from this project.
 - **One PR per task, squash-merge when clean.** Fewer, larger commits; push once at the end (see `CLAUDE.md`).
 - **`[skip ci]` on anything that doesn't change `site/`** (docs, tools, tests, notes), including the squash-merge commit, so Cloudflare doesn't rebuild.
@@ -42,12 +43,13 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 - Don't delete files or threads, and don't change project settings without being asked.
 - Save CI and Cloudflare minutes.
 
-## Current state (30 Dec 2026)
+## Current state (2 Jan 2027)
 
+- **0.7.0 (both roles for one person)**: role `worker+sales`; `store.can('worker' | 'sales')` in the app and `can_()` in the Sheet decide what is allowed, so never compare the role text directly. Changing Production/Sales keeps the PIN and login. Needs the 0.7.0 `Code.gs` deployed; until then the app refuses to save both roles and everything else keeps working. No recipes, alert levels or names reach a login that has no use for them.
 - **0.6.0 (Planning section, admin only)**: a fifth admin home section, **Planning**, with one screen per tool, kept apart from the everyday screens (Stock, Recipes and Reports are unchanged): **Reorder** (days left, order point, order size per material, and a button to set the low stock alert to the order point), **Next 30 days** (batches forecast per weekday from the last 8 weeks, raw material needed, "order by" dates), **Important materials** (ABC by yearly spend), **Waste cost** (₹ by material, reason, worker, month), **Count stock** (type the shelf count; the difference is saved as a normal stock in/out entry whose "Entered as" starts with `Stock count`), and **Planning settings**. The maths is in `app/js/report.js` (`planStock`, `forecastNeeds`, `abcRank`, `wasteLosses`), shared with the Sheet, which works it out from every entry for the admin-only `planning` action (`savePlanning` saves values). Untyped values use demo defaults (95% safety level, 25% holding cost a year, 60 days history, 7 delivery days, ₹500 an order, ₹100 a kg) and are tagged "example". Defaults live in Settings rows `Planning: …`; a material's own delivery days and order cost in Materials columns added at the end on first save; its price is its Cost in Prices. Words are written for non-technical users; formulas sit in folded "How is this worked out?" boxes. **Smart alerts** (first Planning tile, `#/alerts`): `spotAlerts()` in `report.js` checks the entries with plain rules (no chat, no outside service): order now / out of stock / order soon, materials used but not tracked, a material's waste over 1.5× its usual (last 30 days against the 5 months before), one person's waste over 2× everyone else's, batches 40% down or 50% up (last 7 days against the 4 weeks before), no stock count for 30 days, materials in use with no price. The Sheet sends them with the `planning` answer; the admin Home asks for a fresh one in the background when the last is over 3 hours old, and the Planning tile shows how many are red or orange. **Search** (admin Home only, `app/js/screens/find.js`): a box that matches English, Hindi and Hinglish words, material codes, product names and month names to screens, allowing small typos, all on the phone.
 - **0.4.1 (month and year reports)**: the Report screen has a Day / Month / Year switch. The Sheet adds up month and year totals itself and sends only the totals (a year of entries never goes to the phone). Admin only, like the daily report: the Sheet answers `admin-only` to a worker's login. A Sheet still on 0.4.0 keeps working; month and year then show this phone's entries with a note to update the script. Report charts are interactive: tap a column to read that day or month and open it; tap a product to see who made it. Chart colours are the `--viz-*` tokens in `app.css`, checked for colour-blind separation in both themes.
 - **0.4.0 (logins and roles)** is on `main`. It replaced the `/` vs `/admin` split and the shared Owner PIN. The review in [IMPROVEMENTS.md](IMPROVEMENTS.md) found 22 problems; **18 are fixed**, including all three high ones (entries lost with two copies open, ~20 s open on weak signal, hand edits in the Sheet not updating stock).
-- `bash tools/sheet-tests/run.sh` passes **361 checks**. `Code.gs` and `site/` match their sources.
+- `bash tools/sheet-tests/run.sh` passes **374 checks**. `Code.gs` and `site/` match their sources.
 - As of the last chat (not checkable from the code): the laptop is connected, the worker phones and admin iPhone are **not**, and the real recipes haven't been entered yet.
 - **Updates reach phones by themselves (2 Jan 2027).** Users are very tech-averse: once logged in, they must never have to do anything for an update. `app/js/update.js` looks for a new version on open, on return to the screen, on regained signal and every half hour, and restarts the app on it only at a safe moment (`screenState()` in `main.js`: home screens when idle, view-only screens in the background, never a form, PIN or code). A new screen that only shows things goes in `VIEW_ONLY`; anything else counts as busy. `sw.js` swaps whole versions, never single files, so every JS/CSS file must be in its `CORE` list (`make_website.py` refuses to build otherwise). `app/js/rescue.js` re-fetches the app if its saved copy can't start. A phone whose saved Sheet link is the website's own follows the website's link. **Keep the app working on the previous Sheet script**, because phones update before `Code.gs` is pasted. Check with `bash tools/update-test/run.sh`.
 - **Invites are used in the installed app (2 Jan 2027).** In a phone's browser the invite screen shows install steps first (`installScreen()` in `who.js`), after a worker used his code in one browser and was asked for a code again in another.
@@ -105,5 +107,5 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 | `tools/build_apps_script.py` | Builds `google-sheet/Code.gs` from `server.js` + `app/js/recipes.js` + `app/js/report.js` |
 | `tools/make_website.py` | Builds `site/` and `prism-website.zip` |
 | `tools/sheet-tests/run.sh` | Sheet script tests on a fake spreadsheet (Node or macOS JavaScript) |
-| `tools/update-test/run.sh` | Real-browser tests: a logged-in phone updates by itself, and invites are used in the installed app (needs Playwright; not part of the sheet tests) |
+| `tools/update-test/run.sh` | Real-browser tests: a logged-in phone updates by itself, invites are used in the installed app, and each role sees only its own screens (needs Playwright; not part of the sheet tests) |
 | `tools/shortcuts/` | macOS Desktop shortcuts and icon art (macOS only) |

@@ -1,4 +1,4 @@
-# Roles, sales and prices (0.5.0)
+# Roles, sales and prices (0.5.0, both roles for one person 0.7.0)
 
 ## Three roles
 
@@ -12,7 +12,19 @@
 
 - "Production" is the old worker role. In the code and the Users tab it is still `worker` (the tab may also say `Production`), so nobody had to log in again.
 - The admin's **Production** and **Sales** sections open the very same screens those people see. **Inventory** holds raw material stock and recipes. **Reports** opens the report screen.
+- **One person can have Production and Sales (0.7.0).** In People, tap both; the Users tab then says `worker+sales` (typing `Production, Sales` there works too). Their home shows the buttons of both. Admin stands alone, because it opens everything. Adding or removing Production or Sales never logs anyone out: the PIN stays and the phone changes at its next sync. Only becoming (or no longer being) an admin needs a new PIN. The app refuses to save both while the Sheet script is older than 0.7.0, which would keep only Production.
+- **Nobody is shown that anything outside their own screens exists.** See "What a login must never show" below.
 - A sales or production person changes or deletes only their own entries from today, the same rule as before.
+
+## What a login must never show
+
+A rule from the owner: no user should know that anything outside their view exists. For every new screen, message or Sheet reply, check that someone without that role never meets it.
+
+- No role name on the home of a production or sales login, and no "only the admin can do this" messages. An address they may not open goes to their home without a word.
+- Words a worker sees don't mention stock, reports, prices, recipes, the Google Sheet or the other role. The admin may get a fuller version of the same message (`saleOldSheet` / `saleWaiting`, `stErr…` / `stErrUser`).
+- The Sheet sends each login only what it needs (`configFor_` in `server.js`): production gets recipes and materials without alert levels; sales gets product names only; neither gets worker names or warnings.
+- The login screen of a phone lists only the people who have used that phone (`knownPeople()` in `store.js`). Someone else comes in with a 6-digit code. Typing the secret key shows everyone again.
+- `tools/update-test/roles.js` checks all of this in a real browser.
 
 ## A sale
 

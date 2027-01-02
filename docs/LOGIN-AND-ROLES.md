@@ -1,6 +1,6 @@
 # Logins, roles and invites (0.4.0)
 
-> **0.5.0 added a third role, Sales, and renamed Worker to Production in the app.** See [SALES-AND-PRICES.md](SALES-AND-PRICES.md) for what each role sees. Everything below still holds; read "worker" as the production role.
+> **0.5.0 added a third role, Sales, and renamed Worker to Production in the app.** See [SALES-AND-PRICES.md](SALES-AND-PRICES.md) for what each role sees. **0.7.0** lets one person have Production and Sales, keeps the PIN when those change, and shows on a phone's login screen only the people who have used that phone. Everything below still holds; read "worker" as the production role.
 
 One app, one link. Each phone logs in once and stays logged in. The login decides what the phone shows, and the Google Sheet checks the login on every request, so hiding a button is never the only protection.
 
@@ -34,7 +34,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 **Adding a person.** People → Add a person → Make invite code → Send on WhatsApp. The 6-digit code is all a phone needs: `checkInvite` and `join` are the only actions that work without the key, and a successful `join` returns the key, which the phone stores. A fresh app that knows the Sheet link (the website ships it) opens on the code pad. The link is `<site>/?i=<code>` (`s=<sheet link>` is added only when the admin's phone is on another sheet). In a phone's browser it shows how to install Prism and the code to type, and does **not** use the code up (`app/js/install.js`): a browser, WhatsApp's own browser and the home-screen app can each keep separate storage, so a login made in one is missing in the others. A computer, or the icon, goes straight to the code pad. An invite works once, for 48 hours; a new one replaces the old. A new phone for someone who already has a PIN: **Code for a new phone**; the new phone asks "Enter your PIN" and checks the PIN they have (wrong tries count toward the lock), never changing it. A forgotten PIN: **Forgot PIN: reset code**; it lets them choose a new PIN, and the old one works until then. In the Users tab a reset invite is stored as `reset:<hash>`. The Sheet menu's **Make an admin invite code** is always a reset code, since it is the way back in when no admin phone works.
 
-**Logging in again** (after log out or revoke): tap your name, type your PIN. Five wrong PINs lock that person for 15 minutes. Ten wrong invite codes in an hour, from all phones together, pause invites for an hour.
+**Logging in again** (after log out or revoke): tap your name, type your PIN. Only people who have used this phone are listed; anyone else needs a code for a new phone. Five wrong PINs lock that person for 15 minutes. Ten wrong invite codes in an hour, from all phones together, pause invites for an hour.
 
 **Admin PIN re-check.** Admin screens (Report, Stock, Recipes, People, admin Settings) ask for the admin's PIN again after 30 minutes without use. This works offline: the phone keeps a SHA-256 of Phone ID + PIN.
 
@@ -44,7 +44,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 ## Updates never log anyone out
 
-The login lives in the phone's storage (`prism.session.v1`) and is not touched by app or service worker updates. A login ends only by Log out, Revoke, or the person being switched off (or a role change, which needs a new PIN).
+The login lives in the phone's storage (`prism.session.v1`) and is not touched by app or service worker updates. A login ends only by Log out, Revoke, or the person being switched off (or becoming an admin or no longer being one, which needs a new PIN).
 
 **Phones from before 0.4.0.** They already had a worker name, the sheet link and the key. After the update the app keeps working as that worker straight away (offline too), and at its next sync calls `upgrade`, which logs it in as that worker with no PIN asked. This only works while **Old phones allowed until** (Settings tab, set 14 days ahead by the repair) has not passed, never for an admin, and only for a name in the Users tab. Until that date, phones not yet updated may also still send batches and waste with the key alone, but never stock and never a change to an entry made by someone logged in.
 

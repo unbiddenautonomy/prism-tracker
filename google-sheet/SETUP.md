@@ -34,7 +34,7 @@ Back in the Sheet, you now have these tabs:
 | **Materials** | The 9 raw materials (code, name, Hindi name, unit, optional container like "Bag = 25 kg", optional **Color**, optional **Low stock alert**) | You, or the admin app |
 | **Recipes** | One row per product, with optional **Category** and **Color**, then one column per raw material: the amount used in **ONE batch** | You |
 | **Categories** | Optional color per product category (e.g. Industrial Solvents = #FF9F00) | You |
-| **Users** | Everyone who may log in: name, Hindi name, role (worker or admin), Active. PIN and invite codes are stored scrambled | The admin app's **People** screen (you can switch people off or clear **Locked until** here) |
+| **Users** | Everyone who may log in: name, Hindi name, role (`worker` = production, `sales`, `worker+sales` = both, or `admin`), Active. PIN and invite codes are stored scrambled | The admin app's **People** screen (you can switch people off or clear **Locked until** here) |
 | **Settings** | Report email, report hour, secret key (join code), old-phone date | You |
 | **Entries** | Every entry from every phone (one row each) | The phones (don't edit) |
 | **Material Use** | One row per raw material used or wasted, ready for pivot tables | The phones (don't edit) |

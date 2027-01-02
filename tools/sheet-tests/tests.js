@@ -782,6 +782,31 @@ check('deleting a customer leaves their past sales alone', delc.ok && delc.custo
 check('stock is not touched by sales', !rows('Material Use').some(function (r) { return /^sale-/.test(r[9]); }));
 
 check('"Production" in the Users tab means the worker role', roleOf_('Production') === 'worker' && roleOf_('Sales') === 'sales' && roleOf_('Admin') === 'admin');
+check('the Users tab may name both roles, in any way', ['worker+sales', 'Production, Sales', 'Sales and Production', 'production + sales'].every(function (v) { return roleOf_(v) === 'worker+sales'; }) && roleOf_('') === 'worker');
+
+// one person with Production and Sales (0.7.0)
+function syncAs(tok, entries) { return as(tok, { action: 'sync', entries: entries || [] }); }
+function batch(id) { return mk(id, { type: 'production', product: 'Y111', batches: 1, time: '21:40', lines: [{ material: 'S1', qty: 1, unit: 'kg' }] }); }
+var only = syncAs(w2Tok).config;
+check('a production phone gets recipes, but no alert levels, names or warnings', only.products.some(function (p) { return Object.keys(p.recipe).length; }) && only.materials.length && only.materials.every(function (m) { return !m.lowStock; }) && !only.workers.length && !only.warnings.length, only);
+var onlyS = syncAs(sjoin.token).config;
+check('a sales phone gets product names, but no recipes or raw materials', onlyS.products.length === readConfig_().products.length && onlyS.products.every(function (p) { return !Object.keys(p.recipe).length && !p.batchNote; }) && !onlyS.materials.length && !onlyS.workers.length, onlyS);
+check('the admin still gets everything', syncAs(adminTok).config.workers.length > 0 && syncAs(adminTok).config.materials.length > 0);
+var pinWas = userRow('u2')[4];
+var both = as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker+sales' });
+check('the admin gives a production person Sales too', both.ok && userRow('u2')[3] === 'worker+sales' && both.people.filter(function (p) { return p.id === 'u2'; })[0].role === 'worker+sales', both);
+var b0 = syncAs(w2Tok, [batch('both-b'), sale('both-s')]);
+check('they stay logged in with the same PIN', b0.ok && userRow('u2')[4] === pinWas && b0.me.role === 'worker+sales' && b0.me.pinLength === 4, b0);
+check('they can record a batch and a sale', b0.saved.length === 2 && !b0.rejected.length && !!entryRow('both-b') && saleRow('both-s')[7] === 'Worker Two', b0);
+check('they get the customer list and the recipes, but never a price', b0.sales.customers.length > 0 && b0.config.materials.length > 0 && !/"(price|sell|cost)"/.test(JSON.stringify(b0)), b0.sales);
+check('the Phones tab shows the new role', rows('Phones').some(function (r) { return r[5] === 'u2' && r[6] === 'worker+sales'; }));
+check('they are still no admin', ['report', 'stock', 'prices', 'listPeople', 'planning'].every(function (a) { return as(w2Tok, { action: a }).error === 'admin-only'; }) && syncAs(w2Tok, [mk('both-st', { type: 'stock', move: 'in', material: 'S1', qty: 5, unit: 'kg', lines: [{ material: 'S1', qty: 5, unit: 'kg' }] })]).rejected[0].error === 'admin-only');
+check('they count as a production worker in reports', readConfig_().workers.indexOf('Worker Two') >= 0 && readConfig_().workers.indexOf('Seller') < 0);
+as(adminTok, { action: 'savePerson', id: 'u2', role: 'sales' });
+var b1x = syncAs(w2Tok, [batch('both-b2'), sale('both-s2')]);
+check('taking Production away works at once, without logging them out', b1x.saved.join() === 'both-s2' && b1x.rejected[0].error === 'wrong-role' && !b1x.config.materials.length, b1x);
+as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker' });
+check('and taking Sales away stops the customer list', !('sales' in syncAs(w2Tok)) && syncAs(w2Tok, [sale('both-s3')]).rejected[0].error === 'wrong-role');
 
 // an existing sheet from before 0.4.0 is moved over by "Set up / repair"
 var keepSs = __ss.sheets;

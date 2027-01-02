@@ -74,6 +74,11 @@ export async function init() {
   }
   session = read(KEYS.session, null);
   if (!session || !session.token || !session.user) session = null;
+  // Phones from before this list: whoever is logged in, and whoever recorded something on it.
+  if (!Array.isArray(settings.known)) {
+    if (session) remember(session.user.id);
+    entries.forEach((e) => remember(e.userId));
+  }
   // A phone that was in use before logins existed: it keeps working as the worker it
   // already was, and logs itself in at its next sync (sync.js). Nobody types anything.
   if (!session && settings.worker && sheetConnection().url && sheetConnection().key) {
@@ -180,8 +185,17 @@ export function saleUnit(product) {
 
 // Sales need the Sheet script from 0.5.0: an older one would file a sale as a batch.
 export function sheetTakesSales() {
+  return sheetIsAtLeast(5);
+}
+
+// One person with both Production and Sales needs 0.7.0: an older script would keep only Production.
+export function sheetTakesBothRoles() {
+  return sheetIsAtLeast(7);
+}
+
+function sheetIsAtLeast(minor) {
   const m = /^(\d+)\.(\d+)/.exec(String(settings.sheetVersion || ''));
-  return !!m && (Number(m[1]) > 0 || Number(m[2]) >= 5);
+  return !!m && (Number(m[1]) > 0 || Number(m[2]) >= minor);
 }
 
 export function setStockCache(stock, date) {
@@ -208,9 +222,26 @@ export function isAdmin() {
   return !!session && session.user.role === 'admin';
 }
 
-// 'admin', 'sales' or 'worker' (production).
+// 'admin', 'sales', 'worker' (production) or 'worker+sales' (both).
 export function role() {
   return session ? session.user.role : '';
+}
+
+// Whether this login may do the work of 'worker' (production) or 'sales'.
+export function can(what) {
+  return isAdmin() || role().split('+').indexOf(what) >= 0;
+}
+
+// People who have used this phone. Its login screen shows only them, so nobody
+// learns who else has a login. Empty = a phone nobody has logged in on yet.
+export function knownPeople() {
+  return Array.isArray(settings.known) ? settings.known : [];
+}
+
+function remember(id) {
+  if (!id || knownPeople().indexOf(id) >= 0) return;
+  settings.known = knownPeople().concat([id]);
+  write(KEYS.settings, settings);
 }
 
 export function phoneId() {
@@ -220,6 +251,7 @@ export function phoneId() {
 export function setSession(token, user, pinCheck) {
   session = { token, user, pinCheck: pinCheck || '', at: new Date().toISOString() };
   write(KEYS.session, session);
+  remember(user.id);
   if (settings.worker) {
     delete settings.worker; // the name from before logins: the login has it now
     write(KEYS.settings, settings);
@@ -236,6 +268,13 @@ export function updateSessionUser(user) {
   session = Object.assign({}, session, { user });
   if (roleChanged) session.pinCheck = '';
   write(KEYS.session, session);
+  if (!can('sales')) {
+    try {
+      localStorage.removeItem(KEYS.sales); // customer names are only for sales
+    } catch (e) {
+      /* ignore */
+    }
+  }
   sessionListeners.forEach((fn) => fn());
 }
 

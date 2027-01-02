@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Prism",
   "short_name": "Prism",
-  "description": "Record batches made and waste.",
+  "description": "Record your work.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

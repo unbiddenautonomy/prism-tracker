@@ -65,9 +65,9 @@ const PLANNING = ['planning', 'plansettings', 'alerts', 'reorder', 'forecast', '
 const ADMIN_ONLY = ['report', 'stock', 'recipes', 'people', 'inventory', 'factory', 'prices'].concat(PLANNING);
 // Of those, the ones that ask for the admin's PIN again after a while.
 const ADMIN_LOCKED = ['report', 'stock', 'recipes', 'people', 'inventory', 'prices'].concat(PLANNING);
-// Screens for logging batches and waste: not for a sales login.
+// Screens for logging batches and waste: only with the production role.
 const PRODUCTION_ONLY = ['production', 'waste', 'log'];
-// Screens for recording sales: not for a production login.
+// Screens for recording sales: only with the sales role.
 const SALES_ONLY = ['sale', 'saleslog'];
 // Homes: a flow's "Done" comes back to the one it started from.
 const HOMES = ['home', 'factory', 'sales'];
@@ -151,11 +151,11 @@ function render() {
     nav.replace('home');
     return;
   }
-  if (PRODUCTION_ONLY.indexOf(route.name) >= 0 && store.role() === 'sales') {
+  if (PRODUCTION_ONLY.indexOf(route.name) >= 0 && !store.can('worker')) {
     nav.replace('home');
     return;
   }
-  if (SALES_ONLY.indexOf(route.name) >= 0 && store.role() === 'worker') {
+  if (SALES_ONLY.indexOf(route.name) >= 0 && !store.can('sales')) {
     nav.replace('home');
     return;
   }
@@ -200,7 +200,7 @@ function statusInfo(st) {
     case 'sending':
       return { cls: 'sending', text: t('stSending') };
     case 'error':
-      return { cls: 'error', text: errorText(String(st.error || '')) };
+      return { cls: 'error', text: store.isAdmin() ? errorText(String(st.error || '')) : t('stErrUser') };
     case 'waiting':
       // Nothing waiting = nothing lost, even if the sheet couldn't be reached just now.
       return st.pending ? { cls: 'waiting', text: t('stWaiting', { n: st.pending }) } : { cls: 'ok', text: t('stOk') };
@@ -272,8 +272,8 @@ async function boot() {
     if (!store.isAdmin()) clearPrices(); // prices are never left in memory for the next login
     if (!loggedIn && BEFORE_LOGIN.indexOf(r) < 0) nav.reset(store.sheetConnection().key ? 'who' : 'join');
     else if (loggedIn && r === 'home') render();
-    else if (PRODUCTION_ONLY.indexOf(r) >= 0 && store.role() === 'sales') nav.reset('home');
-    else if (SALES_ONLY.indexOf(r) >= 0 && store.role() === 'worker') nav.reset('home');
+    else if (PRODUCTION_ONLY.indexOf(r) >= 0 && !store.can('worker')) nav.reset('home');
+    else if (SALES_ONLY.indexOf(r) >= 0 && !store.can('sales')) nav.reset('home');
     else if (ADMIN_ONLY.indexOf(r) >= 0 && !store.isAdmin()) nav.reset('home');
   });
   sync.onConfigChange(() => {
