@@ -70,7 +70,7 @@ An old **Prism Admin** icon (from before 0.4.0) still opens for now and also ask
 3. Open Prism **from the new icon**. It asks for the **Invite code**: type the 6 digits.
 4. Choose a PIN and type it again (4 digits for workers, 6 for admins). Done.
 
-Type the code inside the installed app, not in Safari: on an iPhone the home-screen app keeps its own storage, so a setup done in Safari does not carry over. On Android, tapping the link in the message also works.
+Type the code inside the installed app, not in Safari: on an iPhone the home-screen app keeps its own storage, so a setup done in Safari does not carry over. Tapping the link in the message shows these steps with the code, and does not use the code up.
 
 The same steps set up a second phone for the admin: make a **Code for a new phone** for yourself, then type your current PIN on the new phone.
 

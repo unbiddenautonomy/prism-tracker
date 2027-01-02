@@ -2,7 +2,7 @@
 //   #/connect      the sheet link and the join code (once per phone)
 //   #/who          "Who are you?": tap your name …
 //   #/who/<id>     … and type your PIN
-//   #/join         an invite code from the admin …
+//   #/join         an invite code from the admin (in a phone's browser: install first) …
 //   #/join/pin     … choose a PIN …
 //   #/join/again   … and type it again
 // Logging in needs signal once. After that the phone stays logged in.
@@ -13,6 +13,7 @@ import * as store from '../store.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
 import { pinPad, keepUnlocked } from '../lock.js';
+import { installFirst, installState, askInstall, skipInstall, onInstallChange } from '../install.js';
 
 let people = null; // from the sheet: [{ id, name, name_hi, pinLength }]
 let invite = { code: '', person: null, pin: '', auto: false };
@@ -196,6 +197,44 @@ function pinStep(id) {
   };
 }
 
+// ---------------- install first ----------------
+
+// Shown instead of the code pad in a phone's browser. The code is not used up here:
+// it is typed inside the installed app, where the login has to live.
+function installScreen(kind) {
+  const list = (keys) => h('ol', { class: 'steps-list' }, keys.map((k) => h('li', null, t(k))));
+  const box = h('section', { class: 'card glass' });
+  const draw = () => {
+    const state = kind === 'android' ? installState() : 'steps';
+    if (state === 'done') box.replaceChildren(h('h2', { class: 'card-title' }, icon('check', 18), t('installDone')), h('p', null, t('installOpenIcon')));
+    else if (state === 'button') {
+      box.replaceChildren(
+        h('button', { class: 'btn btn-primary btn-big', onclick: askInstall }, icon('phone', 20), t('installButton')),
+        h('p', null, t('installOpenIcon')));
+    } else if (kind === 'iphone') box.replaceChildren(list(['installIos1', 'installIos2', 'installOpenIcon']), h('p', { class: 'hint' }, t('installIosHint')));
+    else box.replaceChildren(list(['installAndroid1', 'installAndroid2', 'installOpenIcon']));
+  };
+  draw();
+  onInstallChange(draw);
+  const code = invite.code;
+  return {
+    flow: t('inviteFlow'),
+    tone: 'slate',
+    back: false,
+    heading: t('installTitle'),
+    sub: t('installSub'),
+    body: [
+      box,
+      code ? h('section', { class: 'card glass' }, h('h2', { class: 'card-title' }, icon('key', 18), t('installCode')), h('div', { class: 'invite-code num' }, code.slice(0, 3) + ' ' + code.slice(3))) : null,
+      h('div', { class: 'warn-box' }, h('b', null, t('installHave')), h('p', null, t('installHaveHelp'))),
+      h('button', { class: 'btn-link', onclick: () => {
+        skipInstall();
+        nav.replace('join');
+      } }, t('installSkip')),
+    ],
+  };
+}
+
 // ---------------- invite ----------------
 
 export function joinScreen(args) {
@@ -256,6 +295,9 @@ export function joinScreen(args) {
     };
   }
 
+  const first = installFirst();
+  if (first) return installScreen(first);
+
   const check = async (code) => {
     try {
       const data = await sync.checkInvite(code);
@@ -288,6 +330,7 @@ export function joinScreen(args) {
     sub: t('inviteHelp'),
     body: [
       pad.dots, pad.msg, pad.pad,
+      h('p', { class: 'hint center' }, t('inviteHavePin')),
       h('button', { class: 'btn-link', onclick: () => nav.go('connect') }, t('useKeyInstead')),
       syncBadge(),
     ],

@@ -50,6 +50,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 - `bash tools/sheet-tests/run.sh` passes **361 checks**. `Code.gs` and `site/` match their sources.
 - As of the last chat (not checkable from the code): the laptop is connected, the worker phones and admin iPhone are **not**, and the real recipes haven't been entered yet.
 - **Updates reach phones by themselves (2 Jan 2027).** Users are very tech-averse: once logged in, they must never have to do anything for an update. `app/js/update.js` looks for a new version on open, on return to the screen, on regained signal and every half hour, and restarts the app on it only at a safe moment (`screenState()` in `main.js`: home screens when idle, view-only screens in the background, never a form, PIN or code). A new screen that only shows things goes in `VIEW_ONLY`; anything else counts as busy. `sw.js` swaps whole versions, never single files, so every JS/CSS file must be in its `CORE` list (`make_website.py` refuses to build otherwise). `app/js/rescue.js` re-fetches the app if its saved copy can't start. A phone whose saved Sheet link is the website's own follows the website's link. **Keep the app working on the previous Sheet script**, because phones update before `Code.gs` is pasted. Check with `bash tools/update-test/run.sh`.
+- **Invites are used in the installed app (2 Jan 2027).** In a phone's browser the invite screen shows install steps first (`installScreen()` in `who.js`), after a worker used his code in one browser and was asked for a code again in another.
 
 ## Design rules
 
@@ -104,5 +105,5 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 | `tools/build_apps_script.py` | Builds `google-sheet/Code.gs` from `server.js` + `app/js/recipes.js` + `app/js/report.js` |
 | `tools/make_website.py` | Builds `site/` and `prism-website.zip` |
 | `tools/sheet-tests/run.sh` | Sheet script tests on a fake spreadsheet (Node or macOS JavaScript) |
-| `tools/update-test/run.sh` | Real-browser test that a logged-in phone updates by itself (needs Playwright; not part of the sheet tests) |
+| `tools/update-test/run.sh` | Real-browser tests: a logged-in phone updates by itself, and invites are used in the installed app (needs Playwright; not part of the sheet tests) |
 | `tools/shortcuts/` | macOS Desktop shortcuts and icon art (macOS only) |
