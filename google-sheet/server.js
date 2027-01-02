@@ -4,7 +4,7 @@
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.8.0';
+const PRISM_VERSION = '0.8.1';
 
 const TAB = {
   materials: 'Materials',
@@ -55,8 +55,9 @@ const ENTRY_COLS = [
 // starts with "=" is stored as the words it is and never runs as a formula.
 const ENTRY_NUMBER_FIELDS = ['batches', 'qty'];
 const ENTRY_TEXT_FIELDS = ENTRY_COLS.map((c) => c[0]).filter((f) => ENTRY_NUMBER_FIELDS.indexOf(f) < 0);
-const USE_HEADERS = ['Date', 'Type', 'Material', 'Qty', 'Unit', 'Product', 'Reason', 'Worker', 'Phone', 'Entry ID'];
-const USE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10]; // every column but Qty
+const USE_HEADERS = ['Date', 'Type', 'Material', 'Qty', 'Unit', 'Product', 'Reason', 'Worker', 'Phone', 'Entry ID', 'Qty if nothing was lost'];
+const USE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10]; // every column but the two amounts
+const USE_ID_COL = USE_HEADERS.indexOf('Entry ID') + 1;
 // One row per phone. Phones on 0.4.0 and later are found by Phone ID; older ones by name.
 const PHONE_HEADERS = ['Phone', 'Last sync', 'Worker', 'App version', 'Phone ID', 'User ID', 'Role', 'Token', 'Logged in', 'Revoked'];
 const PHONE_TEXT_COLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -425,7 +426,11 @@ function cleanEntry_(raw) {
   const lines = (Array.isArray(raw.lines) ? raw.lines : [])
     .filter((l) => l && l.material)
     .slice(0, 50)
-    .map((l) => ({ material: s(l.material, 20), qty: Math.max(0, Number(l.qty) || 0), unit: s(l.unit, 10) }));
+    .map((l) => {
+      const x = { material: s(l.material, 20), qty: Math.max(0, Number(l.qty) || 0), unit: s(l.unit, 10) };
+      if (n(l.ideal) !== '') x.ideal = Math.min(x.qty, n(l.ideal)); // the recipe alone, without what is lost while making
+      return x;
+    });
   return {
     id,
     type,
@@ -483,7 +488,9 @@ function linesFromJson_(text, basis) {
   if (!(was > 0) || !(basis > 0) || basis === was) return lines;
   const factor = basis / was;
   return lines.map(function (l) {
-    return { material: l.material, qty: round3((Number(l.qty) || 0) * factor), unit: l.unit };
+    const x = { material: l.material, qty: round3((Number(l.qty) || 0) * factor), unit: l.unit };
+    if (l.ideal != null) x.ideal = round3((Number(l.ideal) || 0) * factor);
+    return x;
   });
 }
 
@@ -552,7 +559,7 @@ function useRowsFor_(e) {
   if (e.status !== 'ok' || !wasteUsesRaw(e)) return [];
   const type = typeLabel_(e);
   const reason = e.type === 'waste' ? reasonByKey(e.reason).en : '';
-  return e.lines.map((l) => [e.date, type, l.material, l.qty, l.unit, e.product, reason, e.worker, e.phone, e.id]);
+  return e.lines.map((l) => [e.date, type, l.material, l.qty, l.unit, e.product, reason, e.worker, e.phone, e.id, l.ideal == null ? '' : l.ideal]);
 }
 
 // Why the sheet refuses one entry ('' = it may be saved).
@@ -612,6 +619,7 @@ function upsertEntries_(rawEntries, who) {
   const useSh = ss.getSheetByName(TAB.use);
   addEntryHeaders_(sh);
   checkHeaders_(sh, ENTRY_COLS.map((c) => c[1]));
+  addMissingHeaders_(useSh, USE_HEADERS);
   checkHeaders_(useSh, USE_HEADERS);
 
   // Newest version of each entry in this batch.
@@ -682,7 +690,7 @@ function upsertEntries_(rawEntries, who) {
 
   // Material Use: drop old rows of changed entries, then add the new ones.
   if (Object.keys(replacedIds).length && useSh.getLastRow() >= 2) {
-    const ids = useSh.getRange(2, USE_HEADERS.length, useSh.getLastRow() - 1, 1).getValues();
+    const ids = useSh.getRange(2, USE_ID_COL, useSh.getLastRow() - 1, 1).getValues();
     for (let i = ids.length - 1; i >= 0; i--) {
       if (replacedIds[String(ids[i][0])]) useSh.deleteRow(i + 2);
     }
@@ -2159,7 +2167,7 @@ function setup() {
   if ('Secret key' in have && !str_(have['Secret key'])) setSetting_('Secret key', Utilities.getUuid().replace(/-/g, '').slice(0, 24));
 
   addEntryHeaders_(ensureSheet_(ss, TAB.entries, ENTRY_COLS.map((c) => c[1])));
-  ensureSheet_(ss, TAB.use, USE_HEADERS);
+  addMissingHeaders_(ensureSheet_(ss, TAB.use, USE_HEADERS), USE_HEADERS);
   addMissingHeaders_(ensureSheet_(ss, TAB.phones, PHONE_HEADERS), PHONE_HEADERS);
   ensureSheet_(ss, TAB.stock, STOCK_HEADERS);
   ensureSheet_(ss, TAB.sales, SALE_HEADERS);

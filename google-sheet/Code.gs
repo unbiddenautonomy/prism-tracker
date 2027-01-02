@@ -181,7 +181,8 @@ function batchesLabel(n, lang) {
 }
 
 // ---- How many kg a batch makes ----
-// Part of every batch is lost while it is made, so 1 kg made is 0.9 kg to sell.
+// People enter what was really produced: nothing is taken off it. Part of the raw material
+// is lost on the way, so making x kg uses raw material for x / 0.9 kg.
 const BATCH_LOSS_PCT = 10;
 
 // Size of one batch in kg, read from the product's batch note ("1 batch = 16.5 kg").
@@ -192,12 +193,17 @@ function batchKg(product) {
   return v > 0 ? v : 1;
 }
 
-// { size, made, lost, ready } in kg for N batches.
+// How much has to go in for this much to come out: 0.9 -> 1.
+function beforeLoss(amount) {
+  return (Number(amount) || 0) / (1 - BATCH_LOSS_PCT / 100);
+}
+
+// { size, made, used } in kg for N batches: made is ready product, used is what the raw
+// material is counted for.
 function batchYield(product, batches) {
   const size = batchKg(product);
   const made = round3(size * (Number(batches) || 0));
-  const lost = round3((made * BATCH_LOSS_PCT) / 100);
-  return { size, made, lost, ready: round3(made - lost) };
+  return { size, made, used: round3(beforeLoss(made)) };
 }
 
 // "2 batches (33 kg)". Without the kg when the product is no longer in the recipes.
@@ -214,20 +220,28 @@ function findProduct(config, name) {
 }
 
 // Raw material used for N batches of a product, in the order the materials are listed.
+// qty = what really goes in, with the loss. ideal = the recipe alone, if nothing was lost.
 function linesForBatches(product, batches, materials) {
   const recipe = (product && product.recipe) || {};
   const list = materials || [];
   const out = [];
   list.forEach((m) => {
     const per = Number(recipe[m.code]) || 0;
-    if (per > 0) out.push({ material: m.code, qty: round3(per * batches), unit: m.unit || '' });
+    if (per > 0) out.push({ material: m.code, qty: round3(beforeLoss(per * batches)), unit: m.unit || '', ideal: round3(per * batches) });
   });
   Object.keys(recipe).forEach((code) => {
     if (list.some((m) => m.code === code)) return;
     const per = Number(recipe[code]) || 0;
-    if (per > 0) out.push({ material: code, qty: round3(per * batches), unit: '' });
+    if (per > 0) out.push({ material: code, qty: round3(beforeLoss(per * batches)), unit: '', ideal: round3(per * batches) });
   });
   return out;
+}
+
+// The part of a raw material line that was lost while making (0 for lines without "ideal":
+// stock, spilled raw material, and batches from before 0.8.1).
+function lineLoss(l) {
+  const ideal = l.ideal == null || l.ideal === '' ? NaN : Number(l.ideal);
+  return ideal >= 0 ? Math.max(0, round3((Number(l.qty) || 0) - ideal)) : 0;
 }
 
 function lineText(lines) {
@@ -394,8 +408,6 @@ const REPORT_TEXT = {
     product: 'Product',
     batches: 'Batches',
     who: 'Who',
-    kgMade: 'Made',
-    kgLost: 'Lost while making ({n}%)',
     kgReady: 'Ready product',
     rawMaterial: 'Raw material used',
     material: 'Material',
@@ -462,8 +474,6 @@ const REPORT_TEXT = {
     product: '\u092a\u094d\u0930\u094b\u0921\u0915\u094d\u091f',
     batches: '\u092c\u0948\u091a',
     who: '\u0915\u093f\u0938\u0928\u0947',
-    kgMade: '\u092c\u0928\u093e',
-    kgLost: '\u092c\u0928\u0924\u0947 \u0938\u092e\u092f \u0915\u092e \u0939\u0941\u0906 ({n}%)',
     kgReady: '\u0924\u0948\u092f\u093e\u0930 \u092e\u093e\u0932',
     rawMaterial: '\u0915\u091a\u094d\u091a\u093e \u092e\u093e\u0932 \u0932\u0917\u093e',
     material: '\u092e\u093e\u0932',
@@ -713,6 +723,8 @@ function stockRow(code, unit, color, lowStock) {
     removed: 0,
     used: 0,
     wasted: 0,
+    usedLoss: 0, // the part of used / wasted that was lost while making
+    wastedLoss: 0,
     left: 0,
     low: false,
     day: { added: 0, removed: 0, used: 0, wasted: 0 },
@@ -772,6 +784,7 @@ function computeStock(entries, config, date) {
       }
       const q = Number(l.qty) || 0;
       r[field] = round3(r[field] + q);
+      if (field + 'Loss' in r) r[field + 'Loss'] = round3(r[field + 'Loss'] + lineLoss(l));
       if (e.date === date) r.day[field] = round3(r.day[field] + q);
     });
   });
@@ -783,8 +796,15 @@ function computeStock(entries, config, date) {
   });
 }
 
+// The same stock or report row as if nothing had been lost while making.
+function withoutLoss(r) {
+  const x = Object.assign({}, r, { used: round3(r.used - (r.usedLoss || 0)), wasted: round3(r.wasted - (r.wastedLoss || 0)) });
+  if ('total' in x) x.total = round3(x.used + x.wasted);
+  return 'left' in x ? finishStockRow(x) : x;
+}
+
 // ---- Finished products, in kg ----
-// left = made (after the loss while making) + added by hand - sold - spoiled - removed by hand.
+// left = made (as entered) + added by hand - sold - spoiled - removed by hand.
 // A stock entry whose "Entered as" starts with "Opening count" says what was on the shelf at
 // that moment: counting starts there and anything earlier is left out. Without one, every
 // entry counts from the beginning.
@@ -804,8 +824,8 @@ function computeFinished(entries, config) {
     const r = rows[e.product];
     if (e.product in start && entryKey(e) < start[e.product]) return;
     const add = (k, kg) => (r[k] = round3(r[k] + (Number(kg) || 0)));
-    if (e.type === 'production') add('made', batchYield(r.product, e.batches).ready);
-    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).ready);
+    if (e.type === 'production') add('made', batchYield(r.product, e.batches).made);
+    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).made);
     else if (e.type === 'stock') add(e.move === 'out' ? 'removed' : 'added', e.qty);
     else if (e.type === 'sale') {
       const unit = String(e.unit || 'kg').trim();
@@ -838,6 +858,8 @@ function inOutOnly(r) {
   fold(x);
   if (x.day) fold((x.day = Object.assign({}, x.day)));
   if (x.other) x.other = {};
+  delete x.usedLoss;
+  delete x.wastedLoss;
   return x;
 }
 
@@ -1025,7 +1047,7 @@ function forecastNeeds(entries, config, stock, plan, today, opts) {
       const recipe = recipeOf[name] || {};
       Object.keys(recipe).forEach((code) => {
         const arr = needByDay[code] || (needByDay[code] = days.map(() => 0));
-        arr[i] += v * (Number(recipe[code]) || 0);
+        arr[i] += beforeLoss(v * (Number(recipe[code]) || 0));
       });
     });
     const next = perDay.reduce((a, b) => a + b, 0);
@@ -1351,22 +1373,22 @@ function lowLineText(r, L) {
 // used on month and year totals from a Sheet script that doesn't know about kg yet.
 // A product no longer in the recipes has no known size, so it gets no kg.
 function addKg(p, config) {
-  p.kg = { made: 0, lost: 0, ready: 0 };
+  p.kg = { made: 0 };
   p.production.forEach((r) => {
     const product = findProduct(config, r.product);
     r.kg = product ? batchYield(product, r.batches) : null;
-    if (r.kg) ['made', 'lost', 'ready'].forEach((k) => (p.kg[k] = round3(p.kg[k] + r.kg[k])));
+    if (r.kg) p.kg.made = round3(p.kg.made + r.kg.made);
   });
   return p;
 }
 
-// "Made 51 kg \u00b7 Lost while making (10%) 5.1 kg \u00b7 Ready product 45.9 kg"
+// "Ready product: 51 kg"
 function kgText(kg, L) {
-  return L.kgMade + ' ' + fmtNum(kg.made) + ' kg \u00b7 ' + L.kgLost.replace('{n}', BATCH_LOSS_PCT) + ' ' + fmtNum(kg.lost) + ' kg \u00b7 ' + L.kgReady + ' ' + fmtNum(kg.ready) + ' kg';
+  return L.kgReady + ': ' + fmtNum(kg.made) + ' kg';
 }
 
 function productLine(r, lang, L) {
-  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg (' + L.kgReady + ' ' + fmtNum(r.kg.ready) + ' kg)' : '');
+  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg' : '');
 }
 
 function summarizePeriod(list, config) {
@@ -1378,13 +1400,14 @@ function summarizePeriod(list, config) {
   const waste = [];
   let batches = 0;
   materials.forEach((m) => {
-    mats[m.code] = { code: m.code, unit: m.unit || '', color: m.color || '', used: 0, wasted: 0, total: 0 };
+    mats[m.code] = { code: m.code, unit: m.unit || '', color: m.color || '', used: 0, wasted: 0, total: 0, usedLoss: 0, wastedLoss: 0 };
   });
   const addLine = (l, field) => {
     if (!l || !l.material) return;
     const m = mats[l.material] ||
-      (mats[l.material] = { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), used: 0, wasted: 0, total: 0 });
+      (mats[l.material] = { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), used: 0, wasted: 0, total: 0, usedLoss: 0, wastedLoss: 0 });
     m[field] = round3(m[field] + (Number(l.qty) || 0));
+    m[field + 'Loss'] = round3(m[field + 'Loss'] + lineLoss(l));
     m.total = round3(m.used + m.wasted);
   };
   list = list.filter((e) => e.type === 'production' || e.type === 'waste');
@@ -1502,15 +1525,14 @@ function periodHtml(p, L, lang, isToday) {
   s += '<h3 style="' + RS.h3 + '">' + escapeHtml(L.production) + '</h3>';
   if (p.production.length) {
     s += tableHtml(
-      [L.product, L.batches, L.kgMade, L.kgReady, L.who],
+      [L.product, L.batches, L.kgReady, L.who],
       p.production.map((r) => [
         r.product,
         fmtNum(r.batches),
         r.kg ? fmtNum(r.kg.made) + ' kg' : '\u2013',
-        r.kg ? fmtNum(r.kg.ready) + ' kg' : '\u2013',
         Object.keys(r.byWorker).map((w) => w + ': ' + fmtNum(r.byWorker[w])).join(', '),
       ]),
-      [1, 2, 3]
+      [1, 2]
     );
     if (p.kg.made) s += '<p style="margin:4px 0 0;"><b>' + escapeHtml(kgText(p.kg, L)) + '</b></p>';
   } else {
@@ -1721,7 +1743,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.8.0';
+const PRISM_VERSION = '0.8.1';
 
 const TAB = {
   materials: 'Materials',
@@ -1772,8 +1794,9 @@ const ENTRY_COLS = [
 // starts with "=" is stored as the words it is and never runs as a formula.
 const ENTRY_NUMBER_FIELDS = ['batches', 'qty'];
 const ENTRY_TEXT_FIELDS = ENTRY_COLS.map((c) => c[0]).filter((f) => ENTRY_NUMBER_FIELDS.indexOf(f) < 0);
-const USE_HEADERS = ['Date', 'Type', 'Material', 'Qty', 'Unit', 'Product', 'Reason', 'Worker', 'Phone', 'Entry ID'];
-const USE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10]; // every column but Qty
+const USE_HEADERS = ['Date', 'Type', 'Material', 'Qty', 'Unit', 'Product', 'Reason', 'Worker', 'Phone', 'Entry ID', 'Qty if nothing was lost'];
+const USE_TEXT_COLS = [1, 2, 3, 5, 6, 7, 8, 9, 10]; // every column but the two amounts
+const USE_ID_COL = USE_HEADERS.indexOf('Entry ID') + 1;
 // One row per phone. Phones on 0.4.0 and later are found by Phone ID; older ones by name.
 const PHONE_HEADERS = ['Phone', 'Last sync', 'Worker', 'App version', 'Phone ID', 'User ID', 'Role', 'Token', 'Logged in', 'Revoked'];
 const PHONE_TEXT_COLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
@@ -2142,7 +2165,11 @@ function cleanEntry_(raw) {
   const lines = (Array.isArray(raw.lines) ? raw.lines : [])
     .filter((l) => l && l.material)
     .slice(0, 50)
-    .map((l) => ({ material: s(l.material, 20), qty: Math.max(0, Number(l.qty) || 0), unit: s(l.unit, 10) }));
+    .map((l) => {
+      const x = { material: s(l.material, 20), qty: Math.max(0, Number(l.qty) || 0), unit: s(l.unit, 10) };
+      if (n(l.ideal) !== '') x.ideal = Math.min(x.qty, n(l.ideal)); // the recipe alone, without what is lost while making
+      return x;
+    });
   return {
     id,
     type,
@@ -2200,7 +2227,9 @@ function linesFromJson_(text, basis) {
   if (!(was > 0) || !(basis > 0) || basis === was) return lines;
   const factor = basis / was;
   return lines.map(function (l) {
-    return { material: l.material, qty: round3((Number(l.qty) || 0) * factor), unit: l.unit };
+    const x = { material: l.material, qty: round3((Number(l.qty) || 0) * factor), unit: l.unit };
+    if (l.ideal != null) x.ideal = round3((Number(l.ideal) || 0) * factor);
+    return x;
   });
 }
 
@@ -2269,7 +2298,7 @@ function useRowsFor_(e) {
   if (e.status !== 'ok' || !wasteUsesRaw(e)) return [];
   const type = typeLabel_(e);
   const reason = e.type === 'waste' ? reasonByKey(e.reason).en : '';
-  return e.lines.map((l) => [e.date, type, l.material, l.qty, l.unit, e.product, reason, e.worker, e.phone, e.id]);
+  return e.lines.map((l) => [e.date, type, l.material, l.qty, l.unit, e.product, reason, e.worker, e.phone, e.id, l.ideal == null ? '' : l.ideal]);
 }
 
 // Why the sheet refuses one entry ('' = it may be saved).
@@ -2329,6 +2358,7 @@ function upsertEntries_(rawEntries, who) {
   const useSh = ss.getSheetByName(TAB.use);
   addEntryHeaders_(sh);
   checkHeaders_(sh, ENTRY_COLS.map((c) => c[1]));
+  addMissingHeaders_(useSh, USE_HEADERS);
   checkHeaders_(useSh, USE_HEADERS);
 
   // Newest version of each entry in this batch.
@@ -2399,7 +2429,7 @@ function upsertEntries_(rawEntries, who) {
 
   // Material Use: drop old rows of changed entries, then add the new ones.
   if (Object.keys(replacedIds).length && useSh.getLastRow() >= 2) {
-    const ids = useSh.getRange(2, USE_HEADERS.length, useSh.getLastRow() - 1, 1).getValues();
+    const ids = useSh.getRange(2, USE_ID_COL, useSh.getLastRow() - 1, 1).getValues();
     for (let i = ids.length - 1; i >= 0; i--) {
       if (replacedIds[String(ids[i][0])]) useSh.deleteRow(i + 2);
     }
@@ -3876,7 +3906,7 @@ function setup() {
   if ('Secret key' in have && !str_(have['Secret key'])) setSetting_('Secret key', Utilities.getUuid().replace(/-/g, '').slice(0, 24));
 
   addEntryHeaders_(ensureSheet_(ss, TAB.entries, ENTRY_COLS.map((c) => c[1])));
-  ensureSheet_(ss, TAB.use, USE_HEADERS);
+  addMissingHeaders_(ensureSheet_(ss, TAB.use, USE_HEADERS), USE_HEADERS);
   addMissingHeaders_(ensureSheet_(ss, TAB.phones, PHONE_HEADERS), PHONE_HEADERS);
   ensureSheet_(ss, TAB.stock, STOCK_HEADERS);
   ensureSheet_(ss, TAB.sales, SALE_HEADERS);

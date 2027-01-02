@@ -262,14 +262,24 @@ export function linesList(lines, config) {
   );
 }
 
-// The kg behind a number of batches, one step per line: made, lost, ready.
+// The ready product behind a number of batches: "2 batches × 16.5 kg = 33 kg".
 export function yieldCard(product, batches) {
   const y = batchYield(product, batches);
-  const row = (cls, label, sub, value) => h('div', { class: 'yield-row ' + cls }, h('span', null, label, sub ? h('small', { class: 'num' }, sub) : null), h('b', { class: 'num' }, value));
   return h('div', { class: 'yield glass' },
-    row('is-made', t('yieldMade'), batchesLabel(batches, getLang()) + ' × ' + fmtNum(y.size) + ' kg', fmtNum(y.made) + ' kg'),
-    row('', t('yieldLost', { n: BATCH_LOSS_PCT }), '', '− ' + fmtNum(y.lost) + ' kg'),
-    row('is-ready', t('yieldReady'), '', fmtNum(y.ready) + ' kg'));
+    h('div', { class: 'yield-row is-made' },
+      h('span', null, t('yieldReady'), h('small', { class: 'num' }, batchesLabel(batches, getLang()) + ' × ' + fmtNum(y.size) + ' kg')),
+      h('b', { class: 'num' }, fmtNum(y.made) + ' kg')));
+}
+
+// Admin only: raw material as it really was (with what is lost while making), or as if
+// nothing had been lost. Always starts on the real amounts.
+export function lossSwitch(ideal, onPick) {
+  return segmented([{ value: false, label: t('rawReal') }, { value: true, label: t('rawIdeal') }], ideal, onPick);
+}
+
+// Why the raw material is for more kg than were made.
+export function rawLossText(product, batches) {
+  return t('rawLossHint', { n: BATCH_LOSS_PCT, used: fmtNum(Math.round(batchYield(product, batches).used * 10) / 10) });
 }
 
 // Plain sentence for an entry, e.g. "3 batches of Product A".
