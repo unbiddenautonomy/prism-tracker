@@ -45,6 +45,7 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 
 ## Current state (2 Jan 2027)
 
+- **Stock on the phone follows a delete or change at once (2 Jan 2027, app only).** The phone shows the Sheet's last stock numbers put right for its own entries since: `store.changesSince(seen)` lists what has to come off (the version the Sheet counted, kept with the entry as `olds`) and go on, and `seen` in the saved numbers says which versions the Sheet had. `sendAll()` in `sync.js` sends everything waiting before any question whose answer depends on entries (stock, reports, planning). An open Raw materials or Finished products list asks again every minute (`keepFresh()`). A batch from before a stock count was never taken off, so deleting it changes nothing. Checked by `tools/update-test/delete.js`.
 - **0.8.2 (Finished Stock tab)**: kg left per product in the Sheet, which the owner can type over to correct; see [SALES-AND-PRICES.md](SALES-AND-PRICES.md). In the script only.
 - **0.8.0 (PIN-only login)**: nobody ever sees a list of users. See "Logging in again" in [LOGIN-AND-ROLES.md](LOGIN-AND-ROLES.md). Needs the 0.8.0 `Code.gs` deployed.
 - **0.7.0 (Inventory role, several roles for one person, finished products)**: roles `worker`, `sales`, `inventory`, joined with + in that order, or `admin`; `store.can('worker' | 'sales' | 'inventory')` in the app and `can_()` in the Sheet decide what is allowed, so never compare the role text directly. Changing anything but Admin keeps the PIN and login. Needs the 0.7.0 `Code.gs` deployed; until then the app refuses to save Inventory or a mix, Finished products shows a note, and everything else keeps working. Inventory now holds raw materials and **finished products** (kg made − sold − spoiled ± by hand, see [SALES-AND-PRICES.md](SALES-AND-PRICES.md)); **Recipes** has its own button on the admin home. No recipes, alert levels or names reach a login that has no use for them.
@@ -111,5 +112,5 @@ A production tracker for a small chemical factory in India. Two Hindi-speaking w
 | `tools/build_apps_script.py` | Builds `google-sheet/Code.gs` from `server.js` + `app/js/recipes.js` + `app/js/report.js` |
 | `tools/make_website.py` | Builds `site/` and `prism-website.zip` |
 | `tools/sheet-tests/run.sh` | Sheet script tests on a fake spreadsheet (Node or macOS JavaScript) |
-| `tools/update-test/run.sh` | Real-browser tests: a logged-in phone updates by itself, invites are used in the installed app, and each role sees only its own screens (needs Playwright; not part of the sheet tests) |
+| `tools/update-test/run.sh` | Real-browser tests: a logged-in phone updates by itself, invites are used in the installed app, each role sees only its own screens, and deleting an entry gives the stock back at once (needs Playwright; not part of the sheet tests) |
 | `tools/shortcuts/` | macOS Desktop shortcuts and icon art (macOS only) |

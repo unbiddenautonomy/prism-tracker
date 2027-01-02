@@ -94,6 +94,14 @@ export function syncNow(opts) {
   return inFlight;
 }
 
+// Sends everything waiting, also what was saved while an earlier send was still going.
+export async function sendAll() {
+  for (let i = 0; i < 4 && store.pendingEntries().length; i++) {
+    await syncNow();
+    if (lastError || navigator.onLine === false) return;
+  }
+}
+
 // Every call after login carries this phone's token.
 function withToken(body) {
   const ses = store.getSession();
@@ -123,6 +131,21 @@ async function call(body) {
   const { url, key } = store.sheetConnection();
   if (!url) throw new Error('no-link');
   return post(url, key, withToken(body));
+}
+
+// For numbers the Sheet works out from all entries: this phone's own go up first, so a
+// batch deleted a moment ago isn't still counted in the answer.
+async function ask(body) {
+  await sendAll();
+  return call(body);
+}
+
+// Keeps the stock numbers from an answer. Not when entries went up while the answer was on
+// its way: then nobody can tell whether it counts them. Returns whether it kept them.
+function keepStock(data, seen) {
+  if (JSON.stringify(store.sentVersions()) !== JSON.stringify(seen)) return false;
+  store.setStockCache(data.stock || [], data.today || '', data.finished, seen);
+  return true;
 }
 
 async function run(pullConfig) {
@@ -247,10 +270,13 @@ export async function testConnection() {
 
 // Stock left of every raw material and finished product (admin and inventory), computed by the sheet from all entries.
 export async function fetchStock() {
-  const data = await call({ action: 'stock' });
-  store.setStockCache(data.stock || [], data.today || '', data.finished);
-  if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
-  return data;
+  for (let i = 0; i < 3; i++) {
+    await sendAll();
+    const seen = store.sentVersions();
+    const data = await call({ action: 'stock' });
+    if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
+    if (keepStock(data, seen)) return;
+  }
 }
 
 // Saves stock planning values: { global: {...} } or { material, leadTime, orderCost }.
@@ -262,7 +288,7 @@ export async function savePlanning(req) {
 
 // The admin's Planning screens: stock, reorder plan, forecast and waste cost (admin only).
 export async function fetchPlanning() {
-  const data = await call({ action: 'planning' });
+  const data = await ask({ action: 'planning' });
   store.setPlanningCache(data);
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
@@ -270,8 +296,9 @@ export async function fetchPlanning() {
 
 // Saves a raw material's low stock alert level in the sheet ('' = no alert).
 export async function setLowStock(material, value) {
+  const seen = store.sentVersions();
   const data = await call({ action: 'setLowStock', material, value });
-  if (data.stock) store.setStockCache(data.stock, data.today || '');
+  if (data.stock) keepStock(data, seen);
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
 }
@@ -292,12 +319,16 @@ export async function deleteProduct(name) {
 
 // Month's entries from every phone, for the Report screen.
 export async function fetchReport(day) {
-  return call({ action: 'report', day });
+  await sendAll();
+  const seen = store.sentVersions();
+  const data = await call({ action: 'report', day });
+  if (data.stock && day === data.today) keepStock(data, seen);
+  return data;
 }
 
 // Month or year totals, worked out by the Sheet (admin only, like the daily report).
 export async function fetchPeriodReport(period, key) {
-  return call({ action: 'report', period, periodKey: key });
+  return ask({ action: 'report', period, periodKey: key });
 }
 
 // ---- Logging in ----

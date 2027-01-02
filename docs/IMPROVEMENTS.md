@@ -45,8 +45,8 @@ Effort: **S** = under a day, **M** = a few days, **L** = a week or more.
 `tools/sheet-tests/` covers the Sheet script only. Everything on the phone was checked by driving a real browser, but that happens only when someone asks; nothing stops it breaking again.
 → A small browser test set run before each push (so it costs no build minutes): save a batch, the waste flow in both languages, offline then online, two copies open, stock numbers, recipes. **Parked for a later discussion.**
 
-**12b. Stock rules are written three times, and a deleted entry isn't undone offline. (Medium, M)**
-`app/js/report.js`, `app/js/screens/stock.js` and `dev_server.py` each have their own copy. With no signal, deleting an entry the sheet already has leaves the old amount in the figure on screen (it corrects itself as soon as the phone is online).
+**12b. Stock rules are written three times. (Medium, M)**
+`app/js/report.js`, `app/js/screens/stock.js` and `dev_server.py` each have their own copy. (The other half of this finding, a deleted entry staying in the stock on screen, was fixed on 2 Jan 2027.)
 → One shared stock function used by the app, the sheet and the test server.
 
 **18. Every sync re-reads the whole Entries tab. (Low, M — not urgent)**

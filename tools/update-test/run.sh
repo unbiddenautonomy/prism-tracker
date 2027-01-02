@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks that a logged-in phone moves to a new version by itself, and that an invite is
-# used in the installed app, and what each role sees (about a minute).
+# used in the installed app, what each role sees, and that deleting an entry gives the stock
+# back at once (one to two minutes).
 # Needs Node and Playwright with Chromium. Uses the pretend sheet; nothing touches Google.
 #   bash tools/update-test/run.sh [folder with the build that is live now]
 set -euo pipefail
@@ -30,8 +31,12 @@ node "$HERE/invite.js" "http://localhost:$PORT/" &
 INVITE=$!
 node "$HERE/roles.js" "http://localhost:$PORT/" &
 ROLES=$!
+mkdir "$WORK/delete"
+node "$HERE/delete.js" "$ROOT/site" "$WORK/delete" &
+DELETE=$!
 OK=0
 node "$HERE/test.js" "$WORK" "${1:-}" || OK=1
 wait $INVITE || OK=1
 wait $ROLES || OK=1
+wait $DELETE || OK=1
 exit $OK
