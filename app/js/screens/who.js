@@ -1,7 +1,8 @@
 // Getting a phone in:
 //   #/connect      the sheet link and the join code (once per phone)
-//   #/who          "Who are you?": tap your name …
-//   #/who/<id>     … and type your PIN
+//   #/who          "I already have an account" or "Create account"
+//   #/who/pin      type your PIN …
+//   #/who/yes      … and say whether that name is you
 //   #/join         an invite code from the admin (in a phone's browser: install first) …
 //   #/join/pin     … choose a PIN …
 //   #/join/again   … and type it again
@@ -15,7 +16,7 @@ import * as sync from '../sync.js';
 import { pinPad, keepUnlocked } from '../lock.js';
 import { installFirst, installState, askInstall, skipInstall, onInstallChange } from '../install.js';
 
-let people = null; // from the sheet: [{ id, name, name_hi, pinLength }]
+let found = { pin: '', people: [] }; // who the typed PIN belongs to, until they say yes
 let invite = { code: '', person: null, pin: '', auto: false };
 
 export function languagePicker(onChange) {
@@ -67,13 +68,12 @@ export function connectScreen() {
       nav.go('join');
       return;
     }
-    // Whoever has the secret key may see every name again.
+    // Connecting by key makes this a new phone: it takes an admin's PIN, or a code.
     store.updateSettings({ sheetUrl: url, sheetKey: key, known: [] });
     result.textContent = t('setTesting');
     result.className = 'test-result';
     try {
-      const data = await sync.hello();
-      people = data.people || [];
+      await sync.hello();
       nav.replace('who');
     } catch (err) {
       result.textContent = problem(err);
@@ -102,102 +102,154 @@ export function connectScreen() {
   };
 }
 
-// ---------------- who are you ----------------
+// ---------------- log in ----------------
+// No screen here lists names: a PIN is typed first, and only then does the phone ask
+// "Are you …?" about the person it belongs to.
 
 export function whoScreen(args) {
-  if (args && args[0]) return pinStep(args[0]);
-  const list = h('div', { class: 'stack' });
-  const show = () => {
-    if (!people) {
-      list.replaceChildren(h('div', { class: 'empty' }, t('loading')));
-      return;
-    }
-    // Only people who have used this phone; everyone else comes in with a code.
-    const known = store.knownPeople();
-    const shown = known.length ? people.filter((p) => known.indexOf(p.id) >= 0) : people;
-    if (!shown.length) {
-      list.replaceChildren(h('div', { class: 'empty' }, t(known.length ? 'loginNeedCode' : 'loginNobody')));
-      return;
-    }
-    list.replaceChildren(
-      ...shown.map((p) =>
-        h('button', { class: 'person glass glow', onclick: () => nav.go('who/' + encodeURIComponent(p.id)) },
-          h('span', { class: 'avatar' }, icon('user', 22)), nameOf(p), h('span', { class: 'chev' }, icon('next', 20)))
-      )
-    );
-  };
-  const fetchPeople = () => {
-    sync
-      .hello()
-      .then((data) => {
-        people = data.people || [];
-        show();
-      })
-      .catch((err) => {
-        list.replaceChildren(
-          h('div', { class: 'warn-box' }, problem(err)),
-          h('button', { class: 'btn', onclick: () => {
-            people = null;
-            show();
-            fetchPeople();
-          } }, icon('refresh', 18), t('tryAgain'))
-        );
-      });
-  };
-  show();
-  fetchPeople();
+  const step = args && args[0];
+  if (step === 'pin') return pinStep();
+  if (step === 'yes') return confirmStep();
+  found = { pin: '', people: [] };
+  const choice = (name, title, sub, go) =>
+    h('button', { class: 'person glass glow', onclick: go },
+      h('span', { class: 'avatar' }, icon(name, 22)),
+      h('span', { class: 'person-text' }, h('span', null, title), h('span', { class: 'person-status' }, sub)),
+      h('span', { class: 'chev' }, icon('next', 20)));
   return {
     flow: t('whoFlow'),
     tone: 'slate',
     back: false,
-    heading: t('whoTitle'),
-    sub: t('whoHelp'),
+    heading: t('startTitle'),
     body: [
       languagePicker(() => nav.replace('who')),
-      list,
-      h('button', { class: 'btn', onclick: () => {
-        invite = { code: '', person: null, pin: '', auto: false };
-        nav.go('join');
-      } }, icon('key', 18), t('haveInvite')),
+      h('div', { class: 'stack' },
+        choice('user', t('startHave'), t('startHaveSub'), () => nav.go('who/pin')),
+        choice('key', t('startNew'), t('startNewSub'), () => {
+          invite = { code: '', person: null, pin: '', auto: false };
+          nav.go('join');
+        })),
       store.pendingEntries().length ? h('p', { class: 'hint' }, t('loginWaiting', { n: store.pendingEntries().length })) : null,
       store.knownPeople().length ? null : h('button', { class: 'btn-link', onclick: () => nav.go('connect') }, t('connectChange')),
     ],
   };
 }
 
-function pinStep(id) {
-  const p = (people || []).filter((x) => x.id === id)[0];
+function pinProblem(err) {
+  const d = (err && err.data) || {};
+  if (err.message === 'wrong-pin') return d.triesLeft ? t('pinWrongLeft', { n: d.triesLeft }) : t('pinWrong');
+  if (err.message === 'locked') return t('pinLocked');
+  if (err.message === 'unknown-user' || err.message === 'no-pin') return t('loginNeedCode');
+  return problem(err);
+}
+
+async function enter(id, pin) {
+  await sync.login(id, pin);
+  found = { pin: '', people: [] };
+  keepUnlocked(); // the PIN was just typed: admin screens open without asking again
+  nav.goHome();
+}
+
+function pinStep() {
+  const box = h('div', { class: 'stack' }, h('div', { class: 'empty' }, t('loading')));
+  const needCode = () => box.replaceChildren(
+    h('div', { class: 'empty' }, t('loginNeedCode')),
+    h('button', { class: 'btn', onclick: () => nav.go('join') }, icon('key', 18), t('haveInvite')));
+  const showPad = (lengths, check) => {
+    const pad = pinPad({
+      length: lengths[lengths.length - 1],
+      shorter: lengths.length > 1 ? lengths[0] : 0,
+      message: found.no ? t('loginNotYou') : '',
+      check: async (typed) => {
+        try {
+          await check(typed);
+          return true;
+        } catch (err) {
+          return pinProblem(err);
+        }
+      },
+    });
+    box.replaceChildren(pad.dots, pad.msg, pad.pad);
+  };
+  // A Sheet script before 0.8.0 can't look a PIN up. It sends names: only those of this
+  // phone are used, and with just one of them no name has to be shown.
+  const older = (list) => {
+    const known = store.knownPeople();
+    const mine = list.filter((p) => (known.length ? known.indexOf(p.id) >= 0 : p.pinLength === 6));
+    const padFor = (p) => showPad([p.pinLength || 4], (typed) => enter(p.id, typed));
+    if (!mine.length) needCode();
+    else if (mine.length === 1) padFor(mine[0]);
+    else box.replaceChildren(...mine.map((p) => h('button', { class: 'person glass glow', onclick: () => padFor(p) },
+      h('span', { class: 'avatar' }, icon('user', 22)), nameOf(p), h('span', { class: 'chev' }, icon('next', 20)))));
+  };
+  const start = () => {
+    sync
+      .hello()
+      .then((data) => {
+        if (!data.pinLengths) older(data.people || []);
+        else if (!data.pinLengths.length) needCode();
+        else {
+          showPad(data.pinLengths, async (typed) => {
+            const res = await sync.findPin(typed);
+            found = { pin: typed, people: res.people };
+            nav.go('who/yes');
+          });
+        }
+      })
+      .catch((err) => {
+        box.replaceChildren(
+          h('div', { class: 'warn-box' }, problem(err)),
+          h('button', { class: 'btn', onclick: () => {
+            box.replaceChildren(h('div', { class: 'empty' }, t('loading')));
+            start();
+          } }, icon('refresh', 18), t('tryAgain')));
+      });
+  };
+  start();
+  return { flow: t('whoFlow'), tone: 'slate', heading: t('loginPinHelp'), body: [box] };
+}
+
+// The PIN was right: is this the person holding the phone?
+function confirmStep() {
+  const p = found.people[0];
   if (!p) {
     nav.replace('who');
     return null;
   }
-  const pad = pinPad({
-    length: p.pinLength || 4,
-    check: async (typed) => {
-      try {
-        await sync.login(p.id, typed);
-      } catch (err) {
-        const d = (err && err.data) || {};
-        if (err.message === 'wrong-pin') return d.triesLeft ? t('pinWrongLeft', { n: d.triesLeft }) : t('pinWrong');
-        if (err.message === 'locked') return t('pinLocked');
-        if (err.message === 'unknown-user' || err.message === 'no-pin') {
-          people = null;
-          nav.replace('who');
-          return true;
-        }
-        return problem(err);
-      }
-      keepUnlocked(); // the PIN was just typed: admin screens open without asking again
-      nav.goHome();
-      return true;
-    },
-  });
+  const msg = h('div', { class: 'pin-msg', role: 'alert' });
+  let busy = false;
+  const yes = async () => {
+    if (busy) return;
+    busy = true;
+    msg.textContent = t('loading');
+    try {
+      await enter(p.id, found.pin);
+    } catch (err) {
+      msg.textContent = pinProblem(err);
+    }
+    busy = false;
+  };
+  const no = () => {
+    if (busy) return;
+    // Two people of this phone with the same PIN: ask about the other one.
+    if (found.people.length > 1) {
+      found.people = found.people.slice(1);
+      nav.replace('who/yes');
+      return;
+    }
+    found = { pin: '', people: [], no: true };
+    nav.back();
+  };
   return {
     flow: t('whoFlow'),
     tone: 'slate',
-    heading: nameOf(p),
-    sub: t('loginPinHelp'),
-    body: [pad.dots, pad.msg, pad.pad],
+    heading: t('loginAreYou', { name: nameOf(p) }),
+    body: [
+      h('div', { class: 'stack' },
+        h('button', { class: 'btn btn-primary btn-big', onclick: yes }, icon('check', 20), t('loginYes')),
+        h('button', { class: 'btn btn-big', onclick: no }, t('loginNo'))),
+      msg,
+    ],
   };
 }
 

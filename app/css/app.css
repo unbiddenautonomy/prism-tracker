@@ -327,6 +327,7 @@ svg.ic { flex: none; display: block; }
 }
 .numkey:active { background: color-mix(in srgb, var(--accent) 16%, transparent); transform: scale(0.96); }
 .numkey-back { color: var(--text-2); }
+.numkey-ok { font-size: 1.125rem; color: var(--accent); }
 .numpad-pin { max-width: 340px; margin: 8px auto 0; width: 100%; }
 .numpad-pin .numkey { height: 64px; border-radius: 50%; width: 64px; justify-self: center; }
 

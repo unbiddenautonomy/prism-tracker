@@ -85,12 +85,21 @@ function field(label, input) {
   return h('label', { class: 'field' }, h('span', { class: 'label' }, label), input);
 }
 
+function newer(a, b) {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  const i = [0, 1, 2].filter((n) => (x[n] || 0) !== (y[n] || 0))[0];
+  return i !== undefined && (x[i] || 0) > (y[i] || 0);
+}
+
 // Which Code.gs the sheet is actually running. Different from the app's own version
 // means the new script was pasted but "New version" was missed on the deployment.
 function sheetVersionNote(conn, s) {
   if (!conn.url || !s.lastSyncAt) return null; // nothing heard from the sheet yet
   const v = String(s.sheetVersion || '');
   if (v === sync.APP_VERSION) return h('p', { class: 'hint' }, t('setSheetVersion', { v }));
+  // The Sheet can be ahead for a while: this phone switches to a new app version by itself.
+  if (v && newer(v, sync.APP_VERSION)) return h('p', { class: 'hint' }, t('setAppOld', { v, a: sync.APP_VERSION }));
   // Scripts older than 0.3.0 don't say which version they are at all, and that is
   // exactly the case worth warning about, so silence must not look like agreement.
   return h('div', { class: 'warn-box' }, v ? t('setSheetOld', { v, a: sync.APP_VERSION }) : t('setSheetUnknown', { a: sync.APP_VERSION }));

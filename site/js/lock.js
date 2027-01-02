@@ -48,6 +48,7 @@ export function lock() {
 
 // A row of dots and a number pad. When `length` digits are typed, check(typed) runs:
 // it resolves true (done), or a message to show before the pad clears for another try.
+// `shorter`: a phone used by people with a 4-digit and a 6-digit PIN also gets an OK key for the short one.
 export function pinPad(opts) {
   const length = opts.length || 4;
   let typed = '';
@@ -59,10 +60,12 @@ export function pinPad(opts) {
 
   const press = async (k) => {
     if (busy || (opts.blocked && opts.blocked())) return;
+    const ok = k === 'OK';
+    if (ok && typed.length !== opts.shorter) return;
     if (k === '⌫') typed = typed.slice(0, -1);
-    else if (k && typed.length < length) typed += k;
+    else if (!ok && typed.length < length) typed += k;
     draw();
-    if (typed.length < length) return;
+    if (typed.length < length && !ok) return;
     busy = true;
     let res;
     try {
@@ -82,9 +85,9 @@ export function pinPad(opts) {
   };
 
   draw();
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'];
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', opts.shorter ? 'OK' : '', '0', '⌫'];
   const pad = h('div', { class: 'numpad numpad-pin' }, keys.map((k) =>
-    k ? h('button', { class: 'numkey' + (k === '⌫' ? ' numkey-back' : ''), 'aria-label': k === '⌫' ? t('backspace') : k, onclick: () => press(k) },
+    k ? h('button', { class: 'numkey' + (k === '⌫' ? ' numkey-back' : k === 'OK' ? ' numkey-ok' : ''), 'aria-label': k === '⌫' ? t('backspace') : k, onclick: () => press(k) },
       k === '⌫' ? icon('backspace', 24) : k) : h('span')
   ));
   return { dots, msg, pad };
