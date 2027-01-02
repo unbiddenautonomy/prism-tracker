@@ -1,7 +1,7 @@
 // Builds the daily + month-to-date report.
 // Shared: the app's Report screen and the Google Sheet's daily email use this same code
 // (tools/build_apps_script.py copies it into google-sheet/Code.gs).
-import { reasonByKey, round3, fmtNum, prettyDate, shortDate, lineText, batchesLabel, productColor, materialColor, addDays } from './recipes.js';
+import { reasonByKey, round3, fmtNum, prettyDate, shortDate, lineText, batchesLabel, batchYield, BATCH_LOSS_PCT, findProduct, productColor, materialColor, addDays } from './recipes.js';
 
 export const REPORT_TEXT = {
   en: {
@@ -17,6 +17,9 @@ export const REPORT_TEXT = {
     product: 'Product',
     batches: 'Batches',
     who: 'Who',
+    kgMade: 'Made',
+    kgLost: 'Lost while making ({n}%)',
+    kgReady: 'Ready product',
     rawMaterial: 'Raw material used',
     material: 'Material',
     inBatches: 'In batches',
@@ -82,6 +85,9 @@ export const REPORT_TEXT = {
     product: 'प्रोडक्ट',
     batches: 'बैच',
     who: 'किसने',
+    kgMade: 'बना',
+    kgLost: 'बनते समय कम हुआ ({n}%)',
+    kgReady: 'तैयार माल',
     rawMaterial: 'कच्चा माल लगा',
     material: 'माल',
     inBatches: 'बैच में',
@@ -285,7 +291,8 @@ export function renderPeriodText(model, lang) {
   out.push('');
   out.push(L.production + ':');
   if (!p.production.length) out.push('  ' + L.nothing);
-  p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+  p.production.forEach((r) => out.push(productLine(r, lang, L)));
+  if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
   out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
   p.materials
     .filter((m) => m.total)
@@ -905,6 +912,28 @@ export function lowLineText(r, L) {
   return L.lowLine.replace('{left}', qtyUnit(r.left, r.unit)).replace('{alert}', qtyUnit(r.lowStock, r.unit));
 }
 
+// Adds the kg to a period's products and totals, from each product's batch size. Also
+// used on month and year totals from a Sheet script that doesn't know about kg yet.
+// A product no longer in the recipes has no known size, so it gets no kg.
+export function addKg(p, config) {
+  p.kg = { made: 0, lost: 0, ready: 0 };
+  p.production.forEach((r) => {
+    const product = findProduct(config, r.product);
+    r.kg = product ? batchYield(product, r.batches) : null;
+    if (r.kg) ['made', 'lost', 'ready'].forEach((k) => (p.kg[k] = round3(p.kg[k] + r.kg[k])));
+  });
+  return p;
+}
+
+// "Made 51 kg · Lost while making (10%) 5.1 kg · Ready product 45.9 kg"
+function kgText(kg, L) {
+  return L.kgMade + ' ' + fmtNum(kg.made) + ' kg · ' + L.kgLost.replace('{n}', BATCH_LOSS_PCT) + ' ' + fmtNum(kg.lost) + ' kg · ' + L.kgReady + ' ' + fmtNum(kg.ready) + ' kg';
+}
+
+function productLine(r, lang, L) {
+  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg (' + L.kgReady + ' ' + fmtNum(r.kg.ready) + ' kg)' : '');
+}
+
 export function summarizePeriod(list, config) {
   const materials = (config && config.materials) || [];
   const prod = {};
@@ -961,7 +990,7 @@ export function summarizePeriod(list, config) {
     }
   });
   waste.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
-  return {
+  return addKg({
     entryCount: list.length,
     batches,
     wasteCount: waste.length,
@@ -970,7 +999,7 @@ export function summarizePeriod(list, config) {
     waste,
     reasons: Object.keys(reasons).map((k) => ({ reason: k, count: reasons[k] })).sort((a, b) => b.count - a.count),
     workers: Object.keys(workers).map((k) => workers[k]).sort((a, b) => b.batches - a.batches),
-  };
+  }, config);
 }
 
 export function escapeHtml(s) {
@@ -1038,14 +1067,17 @@ function periodHtml(p, L, lang, isToday) {
   s += '<h3 style="' + RS.h3 + '">' + escapeHtml(L.production) + '</h3>';
   if (p.production.length) {
     s += tableHtml(
-      [L.product, L.batches, L.who],
+      [L.product, L.batches, L.kgMade, L.kgReady, L.who],
       p.production.map((r) => [
         r.product,
         fmtNum(r.batches),
+        r.kg ? fmtNum(r.kg.made) + ' kg' : '–',
+        r.kg ? fmtNum(r.kg.ready) + ' kg' : '–',
         Object.keys(r.byWorker).map((w) => w + ': ' + fmtNum(r.byWorker[w])).join(', '),
       ]),
-      [1]
+      [1, 2, 3]
     );
+    if (p.kg.made) s += '<p style="margin:4px 0 0;"><b>' + escapeHtml(kgText(p.kg, L)) + '</b></p>';
   } else {
     s += '<p style="' + RS.muted + '">' + escapeHtml(L.nothing) + '</p>';
   }
@@ -1216,7 +1248,8 @@ export function renderReportText(model, lang) {
     out.push('== ' + title + ' ==');
     out.push(L.production + ':');
     if (!p.production.length) out.push('  ' + L.nothing);
-    p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+    p.production.forEach((r) => out.push(productLine(r, lang, L)));
+    if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
     out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
     p.materials
       .filter((m) => m.total)

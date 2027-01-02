@@ -746,6 +746,19 @@ svg.ic { flex: none; display: block; }
 .btn-small { min-height: 40px; padding: 6px 12px; font-size: 0.875rem; }
 :root[data-theme="light"] .person-status.is-ok { color: #059669; }
 
+/* The kg behind the batches, step by step: made, lost, ready. */
+.yield { padding: 4px 16px; text-align: left; }
+.yield.is-plain { padding: 4px 0 0; }
+.saved .yield { width: 100%; margin-top: 6px; }
+.yield-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 0.9375rem; color: var(--text-2); }
+.yield-row:last-child { border-bottom: none; }
+.yield-row small { display: block; margin-top: 2px; font-size: 0.875rem; color: var(--text-2); }
+.yield-row b { font-weight: 600; white-space: nowrap; color: var(--text); }
+.yield-row.is-made b { font-size: 1.75rem; }
+.yield-row.is-ready { color: var(--text); font-weight: 600; }
+.yield-row.is-ready b { font-size: 1.25rem; }
+.yield-line { margin: 0; text-align: center; font-size: 1.125rem; font-weight: 600; }
+
 /* ===================== Calm style =====================
    Quiet, neutral surfaces. Colour is kept for the data (dyes, materials,
    products, stock status) and a small dot per flow; buttons, cards and

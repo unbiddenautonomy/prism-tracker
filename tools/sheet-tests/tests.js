@@ -540,6 +540,18 @@ check('an entry recorded with it keeps its raw material', afterDel.today.product
   afterDel.today.materials.filter(function (m) { return m.code === 'S1'; })[0].used >= 4,
   afterDel.today.production.map(function (r) { return r.product; }));
 
+// 23b. kg made, lost and ready, from the batch size in the product's note
+function kgOf(note) { return batchKg({ batchNote: note }); }
+check('batch size is read from the note', [kgOf('1 batch = 16.5 kg'), kgOf('Sample \u00b7 1 batch = 1 kg'), kgOf('1 batch = 16,5kg'), kgOf('(20 KG)'), kgOf(''), kgOf('1 batch = 2 drums')].join() === '16.5,1,16.5,20,1,1');
+var y2 = batchYield({ batchNote: '1 batch = 16.5 kg' }, 2);
+check('2 batches of 16.5 kg: 33 made, 3.3 lost, 29.7 ready', y2.made === 33 && y2.lost === 3.3 && y2.ready === 29.7, y2);
+check('1 kg made is 0.9 kg ready', batchYield({ batchNote: '' }, 1).ready === 0.9);
+check('the label says the kg', batchesKgLabel(2, { batchNote: '1 batch = 16.5 kg' }, 'en') === '2 batches (33 kg)' && batchesKgLabel(2, null, 'en') === '2 batches');
+var kgModel = buildReportModel({ date: today, source: 'sheet', config: { products: [{ name: 'Pink', batchNote: '1 batch = 16.5 kg' }, { name: 'Yellow', batchNote: '1 batch = 1 kg' }] }, entries: [
+  { date: today, type: 'production', product: 'Pink', batches: 2, lines: [] }, { date: today, type: 'production', product: 'Yellow', batches: 3, lines: [] }, { date: today, type: 'production', product: 'Gone', batches: 1, lines: [] }] });
+check('report adds up kg, and a removed product has none', kgModel.today.kg.made === 36 && kgModel.today.kg.ready === 32.4 && kgModel.today.production.filter(function (r) { return r.product === 'Gone'; })[0].kg === null, kgModel.today.kg);
+check('the email and the shared text say it', /29\.7 kg/.test(renderReportHtml(kgModel, 'en')) && /Pink: 2 batches = 33 kg \(Ready product 29\.7 kg\)/.test(renderReportText(kgModel, 'en')), renderReportText(kgModel, 'en'));
+
 // 24. people, invites, logins and what each role may do
 function as(tok, obj) { return post(Object.assign({ key: s.key, token: tok }, obj)); }
 function userRow(id) { return rows('Users').filter(function (r) { return r[0] === id; })[0]; }

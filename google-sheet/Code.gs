@@ -180,6 +180,31 @@ function batchesLabel(n, lang) {
   return fmtNum(v) + (v === 1 ? ' batch' : ' batches');
 }
 
+// ---- How many kg a batch makes ----
+// Part of every batch is lost while it is made, so 1 kg made is 0.9 kg to sell.
+const BATCH_LOSS_PCT = 10;
+
+// Size of one batch in kg, read from the product's batch note ("1 batch = 16.5 kg").
+// A product whose note has no kg is made 1 kg at a time.
+function batchKg(product) {
+  const m = /(\d+(?:[.,]\d+)?)\s*kg\b(?!.*\d\s*kg\b)/i.exec((product && product.batchNote) || '');
+  const v = m ? Number(m[1].replace(',', '.')) : 0;
+  return v > 0 ? v : 1;
+}
+
+// { size, made, lost, ready } in kg for N batches.
+function batchYield(product, batches) {
+  const size = batchKg(product);
+  const made = round3(size * (Number(batches) || 0));
+  const lost = round3((made * BATCH_LOSS_PCT) / 100);
+  return { size, made, lost, ready: round3(made - lost) };
+}
+
+// "2 batches (33 kg)". Without the kg when the product is no longer in the recipes.
+function batchesKgLabel(n, product, lang) {
+  return batchesLabel(n, lang) + (product ? ' (' + fmtNum(batchYield(product, n).made) + ' kg)' : '');
+}
+
 function findMaterial(config, code) {
   return ((config && config.materials) || []).find((m) => m.code === code) || null;
 }
@@ -369,6 +394,9 @@ const REPORT_TEXT = {
     product: 'Product',
     batches: 'Batches',
     who: 'Who',
+    kgMade: 'Made',
+    kgLost: 'Lost while making ({n}%)',
+    kgReady: 'Ready product',
     rawMaterial: 'Raw material used',
     material: 'Material',
     inBatches: 'In batches',
@@ -434,6 +462,9 @@ const REPORT_TEXT = {
     product: '\u092a\u094d\u0930\u094b\u0921\u0915\u094d\u091f',
     batches: '\u092c\u0948\u091a',
     who: '\u0915\u093f\u0938\u0928\u0947',
+    kgMade: '\u092c\u0928\u093e',
+    kgLost: '\u092c\u0928\u0924\u0947 \u0938\u092e\u092f \u0915\u092e \u0939\u0941\u0906 ({n}%)',
+    kgReady: '\u0924\u0948\u092f\u093e\u0930 \u092e\u093e\u0932',
     rawMaterial: '\u0915\u091a\u094d\u091a\u093e \u092e\u093e\u0932 \u0932\u0917\u093e',
     material: '\u092e\u093e\u0932',
     inBatches: '\u092c\u0948\u091a \u092e\u0947\u0902',
@@ -637,7 +668,8 @@ function renderPeriodText(model, lang) {
   out.push('');
   out.push(L.production + ':');
   if (!p.production.length) out.push('  ' + L.nothing);
-  p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+  p.production.forEach((r) => out.push(productLine(r, lang, L)));
+  if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
   out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
   p.materials
     .filter((m) => m.total)
@@ -1257,6 +1289,28 @@ function lowLineText(r, L) {
   return L.lowLine.replace('{left}', qtyUnit(r.left, r.unit)).replace('{alert}', qtyUnit(r.lowStock, r.unit));
 }
 
+// Adds the kg to a period's products and totals, from each product's batch size. Also
+// used on month and year totals from a Sheet script that doesn't know about kg yet.
+// A product no longer in the recipes has no known size, so it gets no kg.
+function addKg(p, config) {
+  p.kg = { made: 0, lost: 0, ready: 0 };
+  p.production.forEach((r) => {
+    const product = findProduct(config, r.product);
+    r.kg = product ? batchYield(product, r.batches) : null;
+    if (r.kg) ['made', 'lost', 'ready'].forEach((k) => (p.kg[k] = round3(p.kg[k] + r.kg[k])));
+  });
+  return p;
+}
+
+// "Made 51 kg \u00b7 Lost while making (10%) 5.1 kg \u00b7 Ready product 45.9 kg"
+function kgText(kg, L) {
+  return L.kgMade + ' ' + fmtNum(kg.made) + ' kg \u00b7 ' + L.kgLost.replace('{n}', BATCH_LOSS_PCT) + ' ' + fmtNum(kg.lost) + ' kg \u00b7 ' + L.kgReady + ' ' + fmtNum(kg.ready) + ' kg';
+}
+
+function productLine(r, lang, L) {
+  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg (' + L.kgReady + ' ' + fmtNum(r.kg.ready) + ' kg)' : '');
+}
+
 function summarizePeriod(list, config) {
   const materials = (config && config.materials) || [];
   const prod = {};
@@ -1313,7 +1367,7 @@ function summarizePeriod(list, config) {
     }
   });
   waste.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
-  return {
+  return addKg({
     entryCount: list.length,
     batches,
     wasteCount: waste.length,
@@ -1322,7 +1376,7 @@ function summarizePeriod(list, config) {
     waste,
     reasons: Object.keys(reasons).map((k) => ({ reason: k, count: reasons[k] })).sort((a, b) => b.count - a.count),
     workers: Object.keys(workers).map((k) => workers[k]).sort((a, b) => b.batches - a.batches),
-  };
+  }, config);
 }
 
 function escapeHtml(s) {
@@ -1390,14 +1444,17 @@ function periodHtml(p, L, lang, isToday) {
   s += '<h3 style="' + RS.h3 + '">' + escapeHtml(L.production) + '</h3>';
   if (p.production.length) {
     s += tableHtml(
-      [L.product, L.batches, L.who],
+      [L.product, L.batches, L.kgMade, L.kgReady, L.who],
       p.production.map((r) => [
         r.product,
         fmtNum(r.batches),
+        r.kg ? fmtNum(r.kg.made) + ' kg' : '\u2013',
+        r.kg ? fmtNum(r.kg.ready) + ' kg' : '\u2013',
         Object.keys(r.byWorker).map((w) => w + ': ' + fmtNum(r.byWorker[w])).join(', '),
       ]),
-      [1]
+      [1, 2, 3]
     );
+    if (p.kg.made) s += '<p style="margin:4px 0 0;"><b>' + escapeHtml(kgText(p.kg, L)) + '</b></p>';
   } else {
     s += '<p style="' + RS.muted + '">' + escapeHtml(L.nothing) + '</p>';
   }
@@ -1568,7 +1625,8 @@ function renderReportText(model, lang) {
     out.push('== ' + title + ' ==');
     out.push(L.production + ':');
     if (!p.production.length) out.push('  ' + L.nothing);
-    p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+    p.production.forEach((r) => out.push(productLine(r, lang, L)));
+    if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
     out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
     p.materials
       .filter((m) => m.total)

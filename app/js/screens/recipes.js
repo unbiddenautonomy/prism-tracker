@@ -5,7 +5,7 @@
 // Entries already recorded keep the amounts they were recorded with.
 import { h, toast, confirmDialog, dot, syncBadge } from '../ui.js';
 import { t, nameOf } from '../i18n.js';
-import { findProduct, findMaterial, fmtNum, round3 } from '../recipes.js';
+import { findProduct, findMaterial, fmtNum, round3, batchKg, batchYield, BATCH_LOSS_PCT } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
@@ -20,8 +20,7 @@ function freshDraft(p) {
     original: p ? p.name : '', // empty = a brand new product
     name: p ? p.name : '',
     name_hi: p ? p.name_hi : '',
-    batchNote: p ? p.batchNote : '',
-    batchNote_hi: p ? p.batchNote_hi : '',
+    size: String(batchKg(p)), // kg one batch makes
     category: p ? p.category : '',
     amounts,
   };
@@ -70,7 +69,7 @@ function listScreen() {
                 'button',
                 { class: 'prow glass glow', style: { '--c': p.color }, onclick: () => open(p) },
                 h('span', { class: 'prow-stripe' }),
-                h('span', null, h('div', { class: 'prow-name' }, nameOf(p)), h('div', { class: 'prow-note' }, recipeLine(p, cfg))),
+                h('span', null, h('div', { class: 'prow-name' }, nameOf(p)), h('div', { class: 'prow-note' }, t('recipeSizeLine', { kg: fmtNum(batchKg(p)) })), h('div', { class: 'prow-note' }, recipeLine(p, cfg))),
                 h('span', { class: 'chev' }, icon('edit', 20))
               )
             )
@@ -102,8 +101,13 @@ function editScreen() {
   });
   const hiInput = h('input', { class: 'input', type: 'text', maxlength: 60, value: draft.name_hi, autocomplete: 'off' });
   hiInput.addEventListener('input', () => (draft.name_hi = hiInput.value));
-  const noteInput = h('input', { class: 'input', type: 'text', maxlength: 60, value: draft.batchNote, autocomplete: 'off', placeholder: t('recipeNotePlaceholder') });
-  noteInput.addEventListener('input', () => (draft.batchNote = noteInput.value));
+  const sizeInput = h('input', { class: 'input num', type: 'text', inputmode: 'decimal', maxlength: 7, value: draft.size, autocomplete: 'off', placeholder: '1' });
+  sizeInput.addEventListener('input', () => {
+    draft.size = sizeInput.value;
+    draw();
+  });
+  const sizeHint = h('p', { class: 'hint' });
+  const size = () => round3(String(draft.size).trim().replace(',', '.'));
 
   // One row per raw material: the amount used in a single batch.
   const amountRow = (m) => {
@@ -146,6 +150,7 @@ function editScreen() {
       const raw = String(draft.amounts[m.code] || '').trim();
       return raw !== '' && !(Number(raw.replace(',', '.')) >= 0);
     });
+    if (!(size() > 0)) return t('recipeBadSize');
     if (bad) return t('recipeBadAmount');
     if (!Object.keys(amounts()).length) return t('recipeNeedAmount');
     return '';
@@ -154,6 +159,8 @@ function editScreen() {
   function draw() {
     const why = problem();
     warn.textContent = why;
+    const y = batchYield({ batchNote: size() + ' kg' }, 1);
+    sizeHint.textContent = t('recipeSizeHelp', { n: BATCH_LOSS_PCT, made: fmtNum(y.made), ready: fmtNum(y.ready) });
     saveBtn.disabled = !!why;
     saveBtn.replaceChildren(...(why ? [t('recipeSave')] : [icon('check', 20, 2.25), t('recipeSave')]));
   }
@@ -169,8 +176,9 @@ function editScreen() {
       await sync.saveProduct({
         name,
         name_hi: draft.name_hi.trim(),
-        batchNote: draft.batchNote.trim(),
-        batchNote_hi: draft.batchNote_hi,
+        // The batch size is kept in the note, in words everyone sees under the product's name.
+        batchNote: '1 batch = ' + size() + ' kg',
+        batchNote_hi: '1 बैच = ' + size() + ' kg',
         category: draft.category,
         recipe: amounts(),
       });
@@ -213,7 +221,7 @@ function editScreen() {
     body: [
       h('div', { class: 'field' }, h('div', { class: 'label' }, t('recipeName')), nameInput),
       h('div', { class: 'field' }, h('div', { class: 'label' }, t('recipeNameHi')), hiInput),
-      h('div', { class: 'field' }, h('div', { class: 'label' }, t('recipeNote')), noteInput),
+      h('div', { class: 'field' }, h('div', { class: 'label' }, t('recipeSize')), sizeInput, sizeHint),
       h('div', { class: 'label' }, t('recipePerBatch')),
       h('p', { class: 'hint' }, t('recipePerBatchHelp')),
       h('div', { class: 'card glass' }, cfg.materials.map(amountRow)),

@@ -27,7 +27,7 @@ Product, quantity, customer, date, and an optional note. Nothing else.
 
 Home → **Prices** has three lists:
 
-- **Products:** sale unit, selling price and manufacture cost, each for one unit. The screen also shows what the raw materials for one batch cost, when every material in the recipe has a cost.
+- **Products:** sale unit, selling price and manufacture cost, each for one unit. When every material in the recipe has a cost, the screen also writes out what 1 kg really costs in raw materials: the cost of one batch ÷ the kg left after the 10% loss. One tap puts that in the cost box (products sold in kg only). Labour, power and packing are not in it.
 - **Raw materials:** cost for one unit.
 - **Customers:** add, rename or delete a customer, and give them their own price for any product. Each box starts with the normal selling price; only a price that differs is kept as the customer's own, so the others keep following the normal price.
 
@@ -53,7 +53,7 @@ Sales need the Sheet script from 0.5.0. If the app is newer than the script, sal
 ## Not built yet
 
 - Sales in the reports (the Reports section is where they will go).
-- Finished goods in stock (batches made minus sales). The app does not know how many kg one batch makes, so it cannot work this out yet.
+- Finished goods in stock (batches made minus sales). The app knows how many kg one batch makes and the 10% loss (`batchYield()` in `app/js/recipes.js`), so this can now be built.
 - "Today's sales" shows the sales recorded on that phone. The full list is the Sales tab.
 
 ## Code
