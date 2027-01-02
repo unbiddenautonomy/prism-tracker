@@ -110,7 +110,7 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   await boss.evaluate(() => window.scrollTo(0, 0));
   await boss.route('**/mock-sheet', async (route) => {
     const res = await route.fetch();
-    await route.fulfill({ response: res, body: (await res.text()).replace(/"version": ?"0\.\d+\.0"/, '"version":"0.6.0"') });
+    await route.fulfill({ response: res, body: (await res.text()).replace(/"version": ?"0\.\d+\.\d+"/, '"version":"0.6.0"') });
   });
   await boss.evaluate(() => window.dispatchEvent(new Event('online')));
   await settle(boss);

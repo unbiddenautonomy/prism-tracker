@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.8.0")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.8.2")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}

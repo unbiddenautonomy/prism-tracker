@@ -464,7 +464,7 @@ check('the tabs that cannot be worked out again are attached',
   attached.length === 9 && attached.some(function (n) { return n.indexOf('Sales-') === 0; }) && attached.some(function (n) { return n.indexOf('Entries-') === 0; }) && attached.some(function (n) { return n.indexOf('Recipes-') === 0; }) &&
   attached.some(function (n) { return n.indexOf('Materials-') === 0; }) && attached.some(function (n) { return n.indexOf('Users-') === 0; }) &&
   attached.some(function (n) { return n.indexOf('Categories-') === 0; }), attached);
-check('the derived tabs are NOT attached', !attached.some(function (n) { return /^(Material-Use|Stock)-/.test(n); }), attached);
+check('the derived tabs are NOT attached', !attached.some(function (n) { return /^(Material-Use|Stock|Finished-Stock)-/.test(n); }), attached);
 check('the secret key is nowhere in the backup',
   !attached.some(function (n) { return n.indexOf('Settings-') === 0; }) &&
   (backupMail.attachments || []).every(function (f) { return f.getDataAsString().indexOf(s.key) < 0; }) &&
@@ -894,6 +894,46 @@ check('their numbers match the admin\'s', is.stock.every(function (r, i) { retur
 check('they cannot do admin things', ['report', 'setLowStock', 'planning', 'prices', 'listPeople', 'saveProduct'].every(function (a) { return as(w2Tok, { action: a }).error === 'admin-only'; }));
 check('a stock entry cannot be turned into a batch, nor someone else\'s be changed', syncAs(w2Tok, [Object.assign({}, batch('fin-out'), { updatedAt: '2099-01-01T00:00:00.000Z' })]).rejected[0].error === 'admin-only' && syncAs(w2Tok, [pstock('fin-open', 'in', 1, { updatedAt: '2099-01-01T00:00:00.000Z' })]).rejected[0].error === 'not-yours');
 check('finished products never touch raw material', !rows('Material Use').some(function (r) { return /^fin-o/.test(r[9]); }) && rawBefore.length > 2);
+// the Finished Stock tab, and typing a count into it
+function finRow(name) { var i = rows('Finished Stock').findIndex(function (r) { return r[0] === name; }); return { at: i + 2, r: rows('Finished Stock')[i] }; }
+function typeIn(tab, row, col, values) { var g = sheet(tab).getRange(row, col, values.length, values[0].length); g.setValues(values); onEdit({ range: g }); }
+var fAll = as(adminTok, { action: 'stock' }).finished;
+check('the Finished Stock tab matches the app', fAll.every(function (r) { return finRow(r.name).r[1] === r.left; }) && rows('Finished Stock').length === fAll.length, rows('Finished Stock'));
+check('it says since when it counts', finRow('Pink7').r[2] === today + ' 13:00', finRow('Pink7').r);
+var nEntries = rows('Entries').length;
+typeIn('Finished Stock', finRow('Pink7').at, 2, [[250]]);
+var typedRow = rows('Entries')[rows('Entries').length - 1];
+check('a number typed over Left becomes a new count in Entries', rows('Entries').length === nEntries + 1 && cell(typedRow, 'product') === 'Pink7' && cell(typedRow, 'qty') === 250 && cell(typedRow, 'entered') === 'Opening count' && cell(typedRow, 'type') === 'Stock in', typedRow);
+var typedTime = cell(typedRow, 'time');
+// moved a day on, so it is the newest count whatever time of day the tests run
+var countTomorrow = function (q) { var c = rows('Entries').length + 1; sheet("Entries").getRange(c, colOf_("date")).setValue(addDays(today, 1)); return q; };
+countTomorrow(); refreshFinished_();
+check('and the tab keeps it at every refresh', finRow('Pink7').r[1] === 250 && fin(adminTok, 'Pink7').left === 250, finRow('Pink7').r);
+var t1 = addDays(today, 1);
+syncAs(adminTok, [pstock('ft-before', 'in', 9, { date: t1, time: typedTime.slice(0, 5) })]);
+check('what was recorded earlier in that minute is not added on top', typedTime.slice(6) === '00' || finRow('Pink7').r[1] === 250, [typedTime, finRow('Pink7').r]);
+syncAs(adminTok, [pstock('ft-after', 'out', 50, { date: addDays(today, 2), time: '09:00' })]);
+check('later entries count on from it, in the tab too', finRow('Pink7').r[1] === 200 && finRow('Pink7').r[7] === 50, finRow('Pink7').r);
+syncAs(adminTok, [sale('ft-sale', { product: 'Pink7', qty: 20, date: addDays(today, 2) })]);
+check('a sale alone refreshes the tab', finRow('Pink7').r[1] === 180, finRow('Pink7').r);
+nEntries = rows('Entries').length;
+typeIn('Finished Stock', finRow('Pink7').at, 2, [['lots']]);
+typeIn('Finished Stock', finRow('Pink7').at, 2, [['']]);
+typeIn('Finished Stock', finRow('Pink7').at, 2, [[-5]]);
+typeIn('Finished Stock', finRow('Pink7').at, 5, [[999]]);
+check('words, nothing, less than zero or another column change nothing and are put back', rows('Entries').length === nEntries && finRow('Pink7').r[1] === 180 && finRow('Pink7').r[4] !== 999 && /^Not changed/.test(__toasts[__toasts.length - 1]), [finRow('Pink7').r, __toasts]);
+typeIn('Finished Stock', 2, 2, [['1,250 kg'], [0]]);
+check('several at once, with commas or kg, and 0', rows('Entries').length === nEntries + 2 && rows('Entries').slice(-2).map(function (r) { return cell(r, 'qty'); }).join() === '1250,0', __toasts);
+var typedIds = rows('Entries').slice(-2).map(function (r) { return cell(r, 'id'); });
+check('each has its own id, and raw material is untouched', typedIds[0] !== typedIds[1] && !rows('Material Use').some(function (r) { return /^count-/.test(r[9]); }));
+var openAt = rows('Entries').findIndex(function (r) { return cell(r, 'id') === 'fin-open0'; }) + 2;
+sheet('Entries').getRange(openAt, colOf_('date')).setValue(addDays(today, 5));
+typeIn('Entries', openAt, colOf_('qty'), [[77]]);
+check('changing a count in Entries by hand shows in the tab at once', finRow('Y48').r[1] === 77, finRow('Y48').r);
+check('an edit elsewhere is ignored', onEdit({ range: sheet('Users').getRange(2, 2) }) === undefined);
+sheet('Finished Stock').getRange(1, 2).setValue('Something else');
+check('a changed heading never stops entries from being saved', syncAs(adminTok, [pstock('ft-head', 'in', 1, { product: 'Y111' })]).saved.length === 1);
+sheet('Finished Stock').getRange(1, 2).setValue(FINISHED_HEADERS[1]);
 as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker' });
 check('without the role, stock is refused', as(w2Tok, { action: 'stock' }).error === 'admin-only' && as(sjoin.token, { action: 'stock' }).error === 'admin-only');
 
