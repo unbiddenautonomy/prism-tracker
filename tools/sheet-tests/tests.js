@@ -561,7 +561,7 @@ var adminPin = userRow('u3')[4];
 check('a PIN is stored scrambled, never as typed', adminPin && adminPin !== '135790' && adminPin.length === 64, adminPin);
 check('phone tokens are stored scrambled too', rows('Phones')[0][7].length === 64 && rows('Phones')[0][7] !== adminTok);
 var hello = post({ key: s.key, action: 'hello' });
-check('the login screen lists only people with a PIN', hello.ok && hello.people.length === 1 && hello.people[0].name === 'Admin' && !('pin' in hello.people[0]), hello);
+check('the login screen gets no names, only how long an admin PIN is', hello.ok && !('people' in hello) && hello.pinLengths.join() === '6', hello);
 check('hello needs the key', post({ key: 'nope', action: 'hello' }).error === 'bad-key');
 check('a wrong token is a login-needed', as('not-a-token', { action: 'stock' }).error === 'login-needed');
 
@@ -585,7 +585,23 @@ var sj = post({ key: s.key, action: 'join', code: inv.code, pin: '2468', phoneId
 check('the worker joins', sj.ok && sj.token && sj.me.name === 'Salimbhai' && sj.me.role === 'worker' && sj.config.products.length > 0, sj);
 var wTok = sj.token;
 check('a used code stops working', post({ key: s.key, action: 'checkInvite', code: inv.code }).error === 'bad-invite');
-check('the login screen now lists the worker', post({ key: s.key, action: 'hello' }).people.some(function (p) { return p.name === 'Salimbhai'; }));
+function findPin(o) { return post(Object.assign({ key: s.key, action: 'findPin' }, o)); }
+function tries(id) { return Number(userRow(id)[6]) || 0; }
+check('a PIN alone finds its owner on a phone they use', findPin({ pin: '2468', known: ['u1'] }).people.map(function (p) { return p.name; }).join() === 'Salimbhai');
+check('also when only the Sheet remembers who used the phone', findPin({ pin: '2468', known: [], phoneId: 'salim-phone-0001' }).people.length === 1);
+check('finding a PIN gives no login, role or PIN', Object.keys(findPin({ pin: '2468', known: ['u1'] }).people[0]).sort().join() === 'id,name,name_hi' && !findPin({ pin: '2468', known: ['u1'] }).token);
+check('a PIN on a phone its owner never used says nothing', findPin({ pin: '2468', known: [], phoneId: 'new-phone-0001' }).error === 'wrong-pin' && findPin({ pin: '2468', known: ['u3'] }).error === 'wrong-pin');
+check('an admin PIN opens a phone connected with the key', findPin({ pin: '135790', known: [], phoneId: 'new-phone-0001' }).people[0].name === 'Admin');
+check('a short PIN is not a wrong try for the admin', tries('u3') === 0, userRow('u3'));
+check('a shared phone is told both PIN lengths', post({ key: s.key, action: 'hello', known: ['u1', 'u3'] }).pinLengths.join() === '4,6');
+check('nobody known with a PIN: a code is needed', post({ key: s.key, action: 'hello', known: ['u2'] }).pinLengths.length === 0 && findPin({ pin: '1111', known: ['u2'] }).error === 'no-pin');
+check('findPin needs the key', post({ action: 'findPin', pin: '2468', known: ['u1'] }).error === 'bad-key');
+var fp; for (var fi = 0; fi < 5; fi++) fp = findPin({ pin: '9999', known: ['u1'] });
+check('five wrong PINs lock, and then the right one is refused too', fp.error === 'locked' && findPin({ pin: '2468', known: ['u1'] }).error === 'locked', fp);
+var unlocked = readUsers_().filter(function (u) { return u.id === 'u1'; })[0]; unlocked.lockedUntil = ''; writeUser_(unlocked);
+var twin = readUsers_().filter(function (u) { return u.id === 'u4'; })[0]; twin.pin = pinHash_('u4', '2468'); writeUser_(twin);
+check('two people with the same PIN: only the ones of this phone', findPin({ pin: '2468', known: ['u1'] }).people.length === 1 && findPin({ pin: '2468', known: ['u1', 'u4'] }).people.length === 2);
+twin.pin = ''; writeUser_(twin);
 
 ['report', 'stock', 'setLowStock', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone'].forEach(function (a) {
   check('a worker cannot ' + a, as(wTok, { action: a, name: 'X', id: 'u1', material: 'S2', value: 1, recipe: { S1: 1 } }).error === 'admin-only');
@@ -687,7 +703,7 @@ check('logging in again on a revoked phone clears Revoked', back2.ok && !readPho
 check('log out', as(back2.token, { action: 'logout' }).ok && as(back2.token, { action: 'sync', entries: [] }).error === 'login-needed');
 var off = as(adminTok, { action: 'savePerson', id: 'u1', active: false });
 check('switching a person off logs out all their phones', off.ok && as(wTok, { action: 'sync', entries: [] }).error === 'login-needed');
-check('and takes them off the login screen', !post({ key: s.key, action: 'hello' }).people.some(function (p) { return p.id === 'u1'; }));
+check('and their PIN finds nobody', findPin({ pin: '2468', known: ['u1'] }).error === 'no-pin');
 check('and out of the worker list for reports', readConfig_().workers.indexOf('Salimbhai') < 0 && readConfig_().workers.indexOf('Worker Two') >= 0, readConfig_().workers);
 check('a switched-off person cannot get an invite', as(adminTok, { action: 'makeInvite', id: 'u1' }).error === 'not-active');
 as(adminTok, { action: 'savePerson', id: 'u1', active: true });

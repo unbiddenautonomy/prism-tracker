@@ -22,7 +22,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 ## The pieces
 
-- **Secret key** (the app used to call it the join code). Every request needs it, even the login screen's list of names, so strangers can't try PINs against the public link. Invite links carry it, so nobody types it except the admin, once.
+- **Secret key** (the app used to call it the join code). Every request needs it, even the login screen, so strangers can't try PINs against the public link. Invite links carry it, so nobody types it except the admin, once.
 - **Users tab:** User ID, Name, Name (Hindi), Role, PIN, Active, Wrong tries, Locked until, Invite code, Invite expires.
 - **Phones tab:** one row per phone, found by **Phone ID** (random, made once by the app). Columns added in 0.4.0: Phone ID, User ID, Role, Token, Logged in, Revoked.
 - **Entries tab:** three columns added at the end: User ID, Sent by, Phone ID. The first 20 keep their order.
@@ -34,7 +34,7 @@ There is one admin role. At least one active admin must always exist (the Sheet 
 
 **Adding a person.** People → Add a person → Make invite code → Send on WhatsApp. The 6-digit code is all a phone needs: `checkInvite` and `join` are the only actions that work without the key, and a successful `join` returns the key, which the phone stores. A fresh app that knows the Sheet link (the website ships it) opens on the code pad. The link is `<site>/?i=<code>` (`s=<sheet link>` is added only when the admin's phone is on another sheet). In a phone's browser it shows how to install Prism and the code to type, and does **not** use the code up (`app/js/install.js`): a browser, WhatsApp's own browser and the home-screen app can each keep separate storage, so a login made in one is missing in the others. A computer, or the icon, goes straight to the code pad. An invite works once, for 48 hours; a new one replaces the old. A new phone for someone who already has a PIN: **Code for a new phone**; the new phone asks "Enter your PIN" and checks the PIN they have (wrong tries count toward the lock), never changing it. A forgotten PIN: **Forgot PIN: reset code**; it lets them choose a new PIN, and the old one works until then. In the Users tab a reset invite is stored as `reset:<hash>`. The Sheet menu's **Make an admin invite code** is always a reset code, since it is the way back in when no admin phone works.
 
-**Logging in again** (after log out or revoke): tap your name, type your PIN. Only people who have used this phone are listed; anyone else needs a code for a new phone. Five wrong PINs lock that person for 15 minutes. Ten wrong invite codes in an hour, from all phones together, pause invites for an hour.
+**Logging in again** (after log out or revoke; 0.8.0): "I already have an account" → type the PIN → "Are you Ravi?" → Yes. "Create account" opens the code pad; there is no sign-up without a code from the admin. **No screen lists names, and `hello` no longer sends any.** `findPin` looks only at people who have used this phone (the phone's own list plus the Sheet's Phones row), so two people with the same PIN, or a lucky guess, can't bring up a stranger's name. A phone nobody has used yet that was connected with the secret key takes an admin's PIN only; everyone else needs a code for a new phone. A phone shared by 4-digit and 6-digit PINs gets an OK key for the short one. Until the 0.8.0 `Code.gs` is deployed, a phone with one known person goes straight in after the PIN, and a shared phone shows its own people's names. Five wrong PINs lock for 15 minutes everyone of that phone whose PIN has that length. Ten wrong invite codes in an hour, from all phones together, pause invites for an hour.
 
 **Admin PIN re-check.** Admin screens (Report, Stock, Recipes, People, admin Settings) ask for the admin's PIN again after 30 minutes without use. This works offline: the phone keeps a SHA-256 of Phone ID + PIN.
 
@@ -53,7 +53,7 @@ The login lives in the phone's storage (`prism.session.v1`) and is not touched b
 | Action | Needs | Who |
 |---|---|---|
 | `ping`, `hello` | key | any phone |
-| `login`, `checkInvite`, `join`, `upgrade` | key | any phone (rules above) |
+| `findPin`, `login`, `checkInvite`, `join`, `upgrade` | key | any phone (rules above) |
 | `sync`, `logout` | key + token | anyone logged in |
 | `report`, `stock`, `setLowStock`, `saveProduct`, `deleteProduct`, `listPeople`, `savePerson`, `makeInvite`, `revokePhone` | key + token | admin |
 
@@ -67,7 +67,7 @@ Inside a `sync`, each entry is checked: stock entries only from an admin; a work
 | `app/js/store.js` | The saved login, Phone ID, own-entries filter, refused entries |
 | `app/js/sync.js` | Token on every call, login / join / upgrade / logout, People calls |
 | `app/js/lock.js` | The PIN pad and the admin re-check |
-| `app/js/screens/who.js` | Connect, "Who are you?", invite screens |
+| `app/js/screens/who.js` | Connect, log in with a PIN, invite screens |
 | `app/js/screens/people.js` | The admin's People screen |
 | `app/js/main.js` | Route guards, invite links, reacting to log in / out |
 | `dev_server.py` | The pretend sheet with the same rules |

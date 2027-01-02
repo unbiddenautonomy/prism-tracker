@@ -8,7 +8,7 @@ const post=(b)=>fetch(U+'mock-sheet',{method:'POST',body:JSON.stringify({key:'te
 (async()=>{const b=await chromium.launch();
 const mk=async(dev,icon,lang)=>{const c=await b.newContext({...devices[dev],defaultBrowserType:undefined,locale:lang||'en-US'});if(icon)await c.addInitScript(()=>Object.defineProperty(navigator,'standalone',{get:()=>true}));const p=await c.newPage();p.setDefaultTimeout(8000);return p};
 const txt=p=>p.innerText('#app');const pin=async(p,s)=>{for(const d of s){await p.getByRole('button',{name:d,exact:true}).first().click();await p.waitForTimeout(60)}await p.waitForTimeout(900)};
-const list=await post({action:'hello'});const admin=list.people.find(x=>x.name==='Admin');
+const admin=(await post({action:'findPin',pin:'123456'})).people[0];
 const tok=(await post({action:'login',user:admin.id,pin:'123456',phoneId:'ph-test-admin-1',phone:'A'})).token;
 const person=await post({action:'savePerson',token:tok,name:'Anwar',role:'worker',active:true});
 const inv=await post({action:'makeInvite',token:tok,id:person.saved});const code=inv.code;
@@ -34,6 +34,6 @@ await p.getByText('Use it in this browser anyway').click();await p.waitForTimeou
 p=await (await b.newContext()).newPage();await p.goto(U);await p.waitForTimeout(1000);ok('a computer goes straight to the code',/Invite code/.test(await txt(p))&&await p.locator('.numpad').count()===1,await txt(p));
 // share message
 const c=await b.newContext({...devices['Pixel 7'],permissions:['clipboard-read','clipboard-write']});await c.addInitScript(()=>{navigator.share=async(o)=>{window.shared=o.text}});p=await c.newPage();p.setDefaultTimeout(8000);
-await p.goto(U);await p.evaluate(()=>localStorage.setItem('prism.settings.v1',JSON.stringify({sheetKey:'test-key',lang:'en'})));await p.reload();await p.getByText('Admin').first().click();await pin(p,'123456');await p.goto(U+'#/people');await p.waitForTimeout(900);await p.getByText('Anwar').click();await p.getByRole('button',{name:'Code for a new phone'}).click();await p.getByRole('button',{name:'Send on WhatsApp'}).click();
+await p.goto(U);await p.evaluate(()=>localStorage.setItem('prism.settings.v1',JSON.stringify({sheetKey:'test-key',lang:'en'})));await p.reload();await p.getByText('I already have an account').click();await p.waitForTimeout(500);await pin(p,'123456');await p.getByRole('button',{name:"Yes, that's me"}).click();await p.waitForTimeout(900);await p.goto(U+'#/people');await p.waitForTimeout(900);await p.getByText('Anwar').click();await p.getByRole('button',{name:'Code for a new phone'}).click();await p.getByRole('button',{name:'Send on WhatsApp'}).click();
 const s=await p.evaluate(()=>window.shared);ok('the message has one short link',/\?i=\d{6}\n/.test(s)&&!/script\.google/.test(s)&&!/s=/.test(s),s);
 await b.close();console.log(f?f+' FAILED':'ALL PASSED');process.exit(f?1:0)})().catch(e=>{console.error(e);process.exit(1)});

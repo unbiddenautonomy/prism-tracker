@@ -1721,7 +1721,7 @@ function renderReportText(model, lang) {
 // and sends the daily email. Functions ending in "_" are internal.
 // ===================================================================
 
-const PRISM_VERSION = '0.7.0';
+const PRISM_VERSION = '0.8.0';
 
 const TAB = {
   materials: 'Materials',
@@ -2893,12 +2893,42 @@ function startSession_(u, req) {
   return { ok: true, token, me: me_(u), config: configFor_(u), version: PRISM_VERSION };
 }
 
-// Before login: the app name and the names to tap. No PINs, no recipes.
-function hello_() {
-  const people = readUsers_()
-    .filter((u) => u.active && u.pin)
-    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: pinLength_(u.role) }));
-  return { ok: true, appName: readSettings_().appName, people, version: PRISM_VERSION };
+// Before login: the app name and how long a PIN can be on this phone. Never any names.
+function hello_(req) {
+  const pinLengths = [];
+  loginScope_(req).forEach((u) => {
+    const n = pinLength_(u.role);
+    if (pinLengths.indexOf(n) < 0) pinLengths.push(n);
+  });
+  return { ok: true, appName: readSettings_().appName, pinLengths: pinLengths.sort(), version: PRISM_VERSION };
+}
+
+// Whose PIN may be typed on this phone: only people who have used it, so a guess (or two
+// people with the same PIN) can't bring up someone else's name. A phone nobody has used
+// yet takes an admin's PIN only; everyone else gets in with a code.
+function loginScope_(req) {
+  const phoneId = String(req.phoneId || '');
+  const known = (Array.isArray(req.known) ? req.known : []).slice(-20).map(String);
+  const fresh = !known.length; // never logged in on, or just connected with the secret key
+  readPhoneRows_().forEach((p) => {
+    if (phoneId && p.phoneId === phoneId && p.userId) known.push(p.userId);
+  });
+  return readUsers_().filter((u) => u.active && u.pin && (known.indexOf(u.id) >= 0 || (fresh && u.role === 'admin')));
+}
+
+// A PIN without a name: whose is it? The phone then asks "Are you \u2026?" and logs in with
+// login_. Wrong PINs count for everyone it could have been, as at a normal login.
+function findPin_(req) {
+  const pin = String(req.pin || '');
+  const scope = loginScope_(req);
+  if (!scope.length) return { ok: false, error: 'no-pin' };
+  const could = scope.filter((u) => pinLength_(u.role) === pin.length);
+  if (!could.length) return { ok: false, error: 'wrong-pin' };
+  const now = Date.now();
+  const hits = could.filter((u) => !isLocked_(u, now) && pinHash_(u.id, pin) === u.pin);
+  if (hits.length) return { ok: true, people: hits.map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi })), version: PRISM_VERSION };
+  const bad = could.map((u) => checkPin_(u, pin));
+  return bad.filter((b) => b.error === 'locked')[0] || bad.sort((a, b) => a.triesLeft - b.triesLeft)[0];
 }
 
 function login_(req) {
@@ -3145,7 +3175,9 @@ function doPost(e) {
     if (a === 'ping') {
       out = { ok: true, sheetName: getSS_().getName(), products: readConfig_().products.length, version: PRISM_VERSION };
     } else if (a === 'hello') {
-      out = hello_();
+      out = hello_(req);
+    } else if (a === 'findPin') {
+      out = withLock_(() => findPin_(req));
     } else if (a === 'login') {
       out = withLock_(() => login_(req));
     } else if (a === 'upgrade') {

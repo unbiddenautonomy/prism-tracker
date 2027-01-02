@@ -43,6 +43,7 @@ async function phone(browser, name, port, first) {
   };
   deploy(first);
   const server = spawn('python3', [path.join(__dirname, 'serve.py'), site, data, String(port)], { stdio: 'ignore' });
+  process.on('exit', () => server.kill()); // also when a test fails early: a server left behind would answer the next run
   const url = 'http://localhost:' + port + '/';
   await until(async () => (await fetch(url)).ok);
   const ctx = await browser.newContext({ ...devices['Pixel 7'] });
@@ -99,10 +100,15 @@ async function phone(browser, name, port, first) {
   };
   page.setDefaultTimeout(15000);
   await page.goto(url);
-  await page.evaluate((u) => localStorage.setItem('prism.settings.v1', JSON.stringify({ sheetUrl: u + 'mock-sheet', sheetKey: 'test-key', lang: 'en' })), url);
+  // Logged in without the login screen, which differs between the live build and this one.
+  await page.evaluate(async (u) => {
+    const phoneId = 'update-test-phone';
+    const body = JSON.stringify({ key: 'test-key', action: 'login', user: 'u1', pin: '1111', phoneId, phone: 'Test' });
+    const r = await (await fetch(u + 'mock-sheet', { method: 'POST', body })).json();
+    localStorage.setItem('prism.settings.v1', JSON.stringify({ sheetUrl: u + 'mock-sheet', sheetKey: 'test-key', lang: 'en', phoneId }));
+    localStorage.setItem('prism.session.v1', JSON.stringify({ token: r.token, user: r.me, pinCheck: '', at: new Date().toISOString() }));
+  }, url);
   await page.reload();
-  await page.getByText('Salimbhai').click();
-  for (let i = 0; i < 4; i++) await page.getByRole('button', { name: '1', exact: true }).click();
   await page.getByText('Batches made').waitFor();
   await until(() => page.evaluate(async () => !!navigator.serviceWorker.controller && (await caches.keys()).length === 1));
   return p;

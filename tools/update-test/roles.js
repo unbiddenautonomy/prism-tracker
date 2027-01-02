@@ -36,8 +36,7 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
     return text(p);
   };
 
-  const people = (await post({ action: 'hello' })).people;
-  const admin = people.find((x) => x.name === 'Admin');
+  const admin = (await post({ action: 'findPin', pin: '123456' })).people[0];
   const tok = (await post({ action: 'login', user: admin.id, pin: '123456', phoneId: 'ph-roles-admin', phone: 'A' })).token;
   const cfg = (await post({ action: 'stock', token: tok })).config;
   const pName = cfg.products[cfg.products.length - 1].name;
@@ -89,8 +88,11 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   await boss.goto(U);
   await boss.evaluate(() => localStorage.setItem('prism.settings.v1', JSON.stringify({ sheetKey: 'test-key', lang: 'en' })));
   await boss.reload();
-  await boss.getByText('Admin').first().click();
+  await boss.getByText('I already have an account').click();
+  await settle(boss);
   await type(boss, '123456');
+  await boss.getByRole('button', { name: "Yes, that's me" }).click();
+  await settle(boss);
   await at(boss, 'people');
   await boss.getByText('Ravi').click();
   const seg = (name) => boss.locator('.seg').first().getByRole('button', { name });
@@ -108,7 +110,7 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   await boss.evaluate(() => window.scrollTo(0, 0));
   await boss.route('**/mock-sheet', async (route) => {
     const res = await route.fetch();
-    await route.fulfill({ response: res, body: (await res.text()).replace(/"version": ?"0\.7\.0"/, '"version":"0.6.0"') });
+    await route.fulfill({ response: res, body: (await res.text()).replace(/"version": ?"0\.\d+\.0"/, '"version":"0.6.0"') });
   });
   await boss.evaluate(() => window.dispatchEvent(new Event('online')));
   await settle(boss);
@@ -208,8 +210,49 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   await prod.locator('.dialog').getByRole('button', { name: 'Log out' }).click();
   await settle(prod);
   t = await text(prod);
-  ok('logged out: the login screen shows only their own name', /Ravi/.test(t) && !/Meena|Salimbhai|Sales 1/.test(t) && (await prod.locator('.person').count()) === 1 && !/sheet/i.test(t), t);
-  await shot(prod, 'logged-out.png');
+  const NAMES = /Ravi|Meena|Salimbhai|Sales 1|Admin\b/;
+  ok('logged out: have an account or create one, and no names', /I already have an account/.test(t) && /Create account/.test(t) && !NAMES.test(t) && !/sheet/i.test(t), t);
+  await shot(prod, 'login-1-start.png');
+  await prod.getByText('I already have an account').click();
+  await settle(prod);
+  await shot(prod, 'login-2-pin.png');
+  await type(prod, '3333'); // the demo sales person's PIN
+  t = await text(prod);
+  ok('the PIN of someone who never used this phone is just wrong', /Wrong PIN/.test(t) && !NAMES.test(t), t);
+  await type(prod, '4826'); // other people chose this PIN too
+  t = await text(prod);
+  ok('their PIN asks if it is them', /Are you Ravi\?/.test(t) && !/Meena/.test(t), t);
+  await shot(prod, 'login-3-yes-no.png');
+  await prod.getByRole('button', { name: 'No', exact: true }).click();
+  await settle(prod);
+  t = await text(prod);
+  ok('No goes back to the PIN', /type your own PIN/.test(t) && !NAMES.test(t.replace('the admin', '')), t);
+  await type(prod, '4826');
+  await prod.getByRole('button', { name: "Yes, that's me" }).click();
+  await settle(prod);
+  t = await text(prod);
+  ok('Yes logs in', /Hello, Ravi/.test(t), t);
+  await prod.goBack().catch(() => {});
+  await settle(prod);
+  ok('going back does not return to the login', !/Are you|Type your PIN/.test(await text(prod)), await text(prod));
+
+  // A phone shared by a worker and an admin: 4 and 6 digits on one pad
+  const both = await phone('hi-IN');
+  await both.goto(U);
+  await both.evaluate((known) => localStorage.setItem('prism.settings.v1', JSON.stringify({ sheetKey: 'test-key', lang: 'en', known })), [prodId, admin.id]);
+  await both.goto(U + '#/who/pin');
+  await both.reload();
+  await settle(both);
+  await both.goto(U + '#/who/pin');
+  await settle(both);
+  await type(both, '4826');
+  await both.getByRole('button', { name: 'OK', exact: true }).click();
+  await settle(both);
+  ok('shared phone: a 4-digit PIN with OK', /Are you Ravi\?/.test(await text(both)), await text(both));
+  await both.getByRole('button', { name: 'No', exact: true }).click();
+  await settle(both);
+  await type(both, '123456');
+  ok('shared phone: a 6-digit PIN needs no OK', /Are you Admin\?/.test(await text(both)), await text(both));
 
   await b.close();
   console.log(failed ? failed + ' FAILED' : 'ALL PASSED');

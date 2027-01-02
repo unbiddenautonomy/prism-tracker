@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.7.0")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.8.0")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -279,6 +279,7 @@ def start_session(db, u, req):
     for t in [t for t, p in logins.items() if p.get("phoneId") == phone_id]:
         del logins[t]
     token = uuid.uuid4().hex + uuid.uuid4().hex
+    db.setdefault("lastUser", {})[phone_id] = u["id"]
     logins[token] = {"phoneId": phone_id, "userId": u["id"], "phone": req.get("phone", ""), "lastSync": now_text(), "appVersion": req.get("appVersion", "")}
     return {"ok": True, "token": token, "me": me(u), "config": config_for(u, db), "version": FAKE_VERSION}
 
@@ -303,14 +304,38 @@ def list_people(db):
     }
 
 
+def login_scope(db, users, req):
+    """Whose PIN may be typed on this phone: loginScope_() in google-sheet/server.js."""
+    known = [str(x) for x in (req.get("known") or [])][-20:]
+    fresh = not known
+    known += [x for x in [db.setdefault("lastUser", {}).get(req.get("phoneId"))] if x]
+    return [u for u in users if u.get("active") and u.get("pin") and (u["id"] in known or (fresh and u["role"] == "admin"))]
+
+
 def handle_people(db, action, req, who):
     """Actions before login, and the People screen. Returns None for other actions."""
     users = people(db)
     now = time.time()
-    if action == "hello":
+    knows_pins = tuple(int(x) for x in FAKE_VERSION.split(".")[:2]) >= (0, 8)
+    if action == "hello" and not knows_pins:  # an older script sent everyone's name
         return {"ok": True, "appName": raw_config().get("appName", "Prism"), "version": FAKE_VERSION,
                 "people": [{"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "pinLength": pin_length(u["role"])}
                            for u in users if u.get("active") and u.get("pin")]}
+    if action == "hello":
+        return {"ok": True, "appName": raw_config().get("appName", "Prism"), "version": FAKE_VERSION,
+                "pinLengths": sorted({pin_length(u["role"]) for u in login_scope(db, users, req)})}
+    if action == "findPin" and knows_pins:
+        pin = str(req.get("pin") or "")
+        scope = login_scope(db, users, req)
+        if not scope:
+            return {"ok": False, "error": "no-pin"}
+        could = [u for u in scope if pin_length(u["role"]) == len(pin)]
+        hits = [u for u in could if u.get("lockedUntil", 0) <= now and u["pin"] == pin]
+        if hits:
+            return {"ok": True, "version": FAKE_VERSION, "people": [{"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", "")} for u in hits]}
+        bad = [handle_people(db, "login", {"user": u["id"], "pin": pin}, None) for u in could]
+        locked = [b for b in bad if b["error"] == "locked"]
+        return locked[0] if locked else min(bad, key=lambda b: b["triesLeft"]) if bad else {"ok": False, "error": "wrong-pin"}
     if action == "login":
         u = next((x for x in users if x["id"] == req.get("user") and x.get("active")), None)
         if not u:
@@ -556,7 +581,7 @@ def handle_mock(req):
     with LOCK:
         db = load_db()
         who = session(db, req.get("token"))
-        if action not in ("hello", "login", "checkInvite", "join", "upgrade"):
+        if action not in ("hello", "findPin", "login", "checkInvite", "join", "upgrade"):
             if not who:
                 return {"ok": False, "error": "login-needed"}
             if (action in ADMIN_ACTIONS and who[0]["role"] != "admin") or (action == "stock" and not can(who[0], "inventory")):

@@ -2,7 +2,7 @@
 // Entries wait on the phone until the sheet confirms it has them.
 import * as store from './store.js';
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 const BATCH_SIZE = 200;
 const TIMEOUT_MS = 25000;
 const STUCK_MS = 60 * 60 * 1000; // failing this long while the phone has internet is a real problem
@@ -302,9 +302,15 @@ export async function fetchPeriodReport(period, key) {
 
 // ---- Logging in ----
 
-// Before login: the names to tap. Needs the sheet link and the join code.
+// Before login: how long a PIN can be on this phone. Needs the sheet link and the key.
+// (A Sheet script before 0.8.0 sends names instead.)
 export async function hello() {
-  return call({ action: 'hello' });
+  return call({ action: 'hello', phoneId: store.phoneId(), known: store.knownPeople() });
+}
+
+// Whose PIN is this? Only people who have used this phone are looked at.
+export async function findPin(pin) {
+  return call({ action: 'findPin', pin, phoneId: store.phoneId(), known: store.knownPeople() });
 }
 
 async function startSession(data, pin) {
