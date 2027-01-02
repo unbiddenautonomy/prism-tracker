@@ -540,6 +540,18 @@ check('an entry recorded with it keeps its raw material', afterDel.today.product
   afterDel.today.materials.filter(function (m) { return m.code === 'S1'; })[0].used >= 4,
   afterDel.today.production.map(function (r) { return r.product; }));
 
+// 23b. kg made, lost and ready, from the batch size in the product's note
+function kgOf(note) { return batchKg({ batchNote: note }); }
+check('batch size is read from the note', [kgOf('1 batch = 16.5 kg'), kgOf('Sample \u00b7 1 batch = 1 kg'), kgOf('1 batch = 16,5kg'), kgOf('(20 KG)'), kgOf(''), kgOf('1 batch = 2 drums')].join() === '16.5,1,16.5,20,1,1');
+var y2 = batchYield({ batchNote: '1 batch = 16.5 kg' }, 2);
+check('2 batches of 16.5 kg: 33 made, 3.3 lost, 29.7 ready', y2.made === 33 && y2.lost === 3.3 && y2.ready === 29.7, y2);
+check('1 kg made is 0.9 kg ready', batchYield({ batchNote: '' }, 1).ready === 0.9);
+check('the label says the kg', batchesKgLabel(2, { batchNote: '1 batch = 16.5 kg' }, 'en') === '2 batches (33 kg)' && batchesKgLabel(2, null, 'en') === '2 batches');
+var kgModel = buildReportModel({ date: today, source: 'sheet', config: { products: [{ name: 'Pink', batchNote: '1 batch = 16.5 kg' }, { name: 'Yellow', batchNote: '1 batch = 1 kg' }] }, entries: [
+  { date: today, type: 'production', product: 'Pink', batches: 2, lines: [] }, { date: today, type: 'production', product: 'Yellow', batches: 3, lines: [] }, { date: today, type: 'production', product: 'Gone', batches: 1, lines: [] }] });
+check('report adds up kg, and a removed product has none', kgModel.today.kg.made === 36 && kgModel.today.kg.ready === 32.4 && kgModel.today.production.filter(function (r) { return r.product === 'Gone'; })[0].kg === null, kgModel.today.kg);
+check('the email and the shared text say it', /29\.7 kg/.test(renderReportHtml(kgModel, 'en')) && /Pink: 2 batches = 33 kg \(Ready product 29\.7 kg\)/.test(renderReportText(kgModel, 'en')), renderReportText(kgModel, 'en'));
+
 // 24. people, invites, logins and what each role may do
 function as(tok, obj) { return post(Object.assign({ key: s.key, token: tok }, obj)); }
 function userRow(id) { return rows('Users').filter(function (r) { return r[0] === id; })[0]; }
@@ -807,6 +819,45 @@ var b1x = syncAs(w2Tok, [batch('both-b2'), sale('both-s2')]);
 check('taking Production away works at once, without logging them out', b1x.saved.join() === 'both-s2' && b1x.rejected[0].error === 'wrong-role' && !b1x.config.materials.length, b1x);
 as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker' });
 check('and taking Sales away stops the customer list', !('sales' in syncAs(w2Tok)) && syncAs(w2Tok, [sale('both-s3')]).rejected[0].error === 'wrong-role');
+
+// inventory: its own role, and finished products in kg (0.7.0)
+check('roles are read in any order and any mix', roleOf_('Inventory') === 'inventory' && roleOf_('inventory, sales & production') === 'worker+sales+inventory' && roleOf_('Admin, Inventory') === 'admin');
+function fin(tok, name) { return as(tok, { action: 'stock' }).finished.filter(function (r) { return r.name === name; })[0]; }
+function pstock(id, move, qty, o) { return mk(id, Object.assign({ type: 'stock', move: move, product: 'Pink7', qty: qty, unit: 'kg', time: '10:00', lines: [] }, o || {})); }
+var size7 = batchKg(findProduct(readConfig_(), 'Pink7'));
+var f0 = fin(adminTok, 'Pink7');
+var rawBefore = JSON.stringify(stockNow_().map(function (r) { return r.left; }));
+syncAs(adminTok, [mk('fin-made', { type: 'production', product: 'Pink7', batches: 2, time: '09:00', lines: [] })]);
+var f1 = fin(adminTok, 'Pink7');
+check('batches made add their kg after the 10% loss', Math.abs(f1.left - f0.left - size7 * 2 * 0.9) < 0.002 && f1.made > f0.made, [f0, f1, size7]);
+syncAs(adminTok, [mk('fin-sp1', { type: 'waste', product: 'Pink7', batches: 1, reason: 'failed', madeBefore: true, time: '09:10', lines: [] }), mk('fin-sp2', { type: 'waste', product: 'Pink7', batches: 1, reason: 'failed', madeBefore: false, time: '09:11', lines: [] })]);
+var f2 = fin(adminTok, 'Pink7');
+check('a spoiled batch comes off only if it was recorded as made', Math.abs(f1.left - f2.left - size7 * 0.9) < 0.002, [f1, f2]);
+syncAs(adminTok, [sale('fin-sale', { product: 'Pink7', qty: 3 })]);
+check('a sale in kg comes off', Math.abs(f2.left - fin(adminTok, 'Pink7').left - 3) < 0.002);
+syncAs(adminTok, [sale('fin-sale', { product: 'Pink7', qty: 3, status: 'deleted', updatedAt: today + 'T09:00:00.000Z' })]);
+check('a deleted sale comes back', Math.abs(fin(adminTok, 'Pink7').left - f2.left) < 0.002);
+check('a sale in bags is kept apart, not taken off as kg', fin(adminTok, 'Y111').other.bag > 0 && fin(adminTok, 'Y111').sold === 0, fin(adminTok, 'Y111'));
+syncAs(adminTok, [pstock('fin-open', 'in', 1375, { entered: 'Opening count', time: '13:00' })]);
+check('an opening count starts the counting: earlier batches are left out', fin(adminTok, 'Pink7').left === 1375, fin(adminTok, 'Pink7'));
+syncAs(adminTok, [pstock('fin-open0', 'in', 0, { product: 'Y48', entered: 'Opening count', time: '13:00' })]);
+check('an opening count of 0 works', fin(adminTok, 'Y48').left === 0);
+as(adminTok, { action: 'savePerson', id: 'u2', role: 'inventory' });
+var iv = syncAs(w2Tok, [pstock('fin-out', 'out', 75, { time: '14:00' }), batch('inv-b'), sale('inv-s'), mk('inv-raw', { type: 'stock', move: 'in', material: 'S1', qty: 5, unit: 'kg', time: '12:05', lines: [{ material: 'S1', qty: 5, unit: 'kg' }] })]);
+check('an inventory person changes finished and raw stock, and nothing else', iv.saved.slice().sort().join() === 'fin-out,inv-raw' && iv.rejected.length === 2 && iv.rejected.every(function (r) { return r.error === 'wrong-role'; }), iv);
+check('they stay logged in when the role changes', iv.me.role === 'inventory');
+check('they get no recipes, names, customers or prices', !('sales' in iv) && iv.config.materials.length > 0 && !iv.config.workers.length && iv.config.products.every(function (p) { return !Object.keys(p.recipe).length; }), iv.config);
+var is = as(w2Tok, { action: 'stock' });
+var ip = is.finished.filter(function (r) { return r.name === 'Pink7'; })[0];
+check('they see what is left', is.ok && ip.left === 1300 && is.stock.length > 0 && is.me.role === 'inventory', ip);
+check('but not that batches or sales are recorded', is.finished.every(function (r) { return !r.made && !r.sold && !r.spoiled && !Object.keys(r.other).length; }) && is.stock.every(function (r) { return !r.used && !r.wasted; }) && is.config.products.every(function (p) { return !Object.keys(p.recipe).length; }));
+var adminStock = as(adminTok, { action: 'stock' });
+check('their numbers match the admin\'s', is.stock.every(function (r, i) { return r.left === adminStock.stock[i].left; }) && is.finished.every(function (r, i) { return Math.abs(r.left - adminStock.finished[i].left) < 0.002; }));
+check('they cannot do admin things', ['report', 'setLowStock', 'planning', 'prices', 'listPeople', 'saveProduct'].every(function (a) { return as(w2Tok, { action: a }).error === 'admin-only'; }));
+check('a stock entry cannot be turned into a batch, nor someone else\'s be changed', syncAs(w2Tok, [Object.assign({}, batch('fin-out'), { updatedAt: '2099-01-01T00:00:00.000Z' })]).rejected[0].error === 'admin-only' && syncAs(w2Tok, [pstock('fin-open', 'in', 1, { updatedAt: '2099-01-01T00:00:00.000Z' })]).rejected[0].error === 'not-yours');
+check('finished products never touch raw material', !rows('Material Use').some(function (r) { return /^fin-o/.test(r[9]); }) && rawBefore.length > 2);
+as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker' });
+check('without the role, stock is refused', as(w2Tok, { action: 'stock' }).error === 'admin-only' && as(sjoin.token, { action: 'stock' }).error === 'admin-only');
 
 // an existing sheet from before 0.4.0 is moved over by "Set up / repair"
 var keepSs = __ss.sheets;

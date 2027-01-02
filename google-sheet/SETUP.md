@@ -34,7 +34,7 @@ Back in the Sheet, you now have these tabs:
 | **Materials** | The 9 raw materials (code, name, Hindi name, unit, optional container like "Bag = 25 kg", optional **Color**, optional **Low stock alert**) | You, or the admin app |
 | **Recipes** | One row per product, with optional **Category** and **Color**, then one column per raw material: the amount used in **ONE batch** | You |
 | **Categories** | Optional color per product category (e.g. Industrial Solvents = #FF9F00) | You |
-| **Users** | Everyone who may log in: name, Hindi name, role (`worker` = production, `sales`, `worker+sales` = both, or `admin`), Active. PIN and invite codes are stored scrambled | The admin app's **People** screen (you can switch people off or clear **Locked until** here) |
+| **Users** | Everyone who may log in: name, Hindi name, role (`worker` = production, `sales`, `inventory`, several joined with + such as `worker+sales`, or `admin`), Active. PIN and invite codes are stored scrambled | The admin app's **People** screen (you can switch people off or clear **Locked until** here) |
 | **Settings** | Report email, report hour, secret key (join code), old-phone date | You |
 | **Entries** | Every entry from every phone (one row each) | The phones (don't edit) |
 | **Material Use** | One row per raw material used or wasted, ready for pivot tables | The phones (don't edit) |
@@ -110,6 +110,7 @@ This Sheet is the only long-term copy of your entries: the phones keep about two
 
 - **Change a recipe:** edit the number in the **Recipes** tab. Phones pick it up within about 15 minutes, or straight away when the app is opened. Old entries keep the amounts used at the time.
 - **Add a product:** add a row in **Recipes**.
+- **Batch size:** write it in **Batch note** as `1 batch = 16.5 kg` (and the same in **Batch note (Hindi)**). The app reads the kg from there; with no kg it counts 1 kg per batch. Write the full size: the app takes off the 10% lost while making by itself.
 - **Add a raw material:**
   1. Add a row in **Materials**.
   2. Add a column with **exactly the same code** at the right of **Recipes**.

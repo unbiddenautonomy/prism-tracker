@@ -1,9 +1,10 @@
 // Home. What it shows depends on the login's role:
 //   production (role 'worker'): Batches made, Waste / Spill, Today's entries.
 //   sales: New sale, Today's sales.
-//   both: one home with the buttons of both.
+//   inventory: Raw material stock, Finished products.
+//   several of these: one home with the buttons of each.
 //   Nobody but the admin is shown a role name, so nothing hints that other roles exist.
-//   admin: a search box, five sections (Production, Inventory, Sales, Reports, Planning),
+//   admin: a search box, six sections (Production, Inventory, Recipes, Sales, Reports, Planning),
 //          then People and Settings. Planning shows how many smart alerts need a look.
 // An admin who opens Production or Sales gets the very same screen those people see.
 import { h, syncBadge } from '../ui.js';
@@ -69,8 +70,15 @@ function salesActions() {
   ];
 }
 
+function inventoryActions() {
+  return [
+    action({ color: '#3D8BFF', icon: 'stack', title: t('stockTitle'), sub: t(store.isAdmin() ? 'invStockSub' : 'invStockSubUser'), onclick: () => nav.go('stock') }),
+    action({ color: '#22D3EE', icon: 'box', title: t('finTitle'), sub: t('finSub'), onclick: () => nav.go('finished') }),
+  ];
+}
+
 // The home of everyone but the admin, and the admin's Production and Sales sections.
-function workHome(production, sales) {
+function workHome(production, sales, inventory) {
   return {
     flow: store.getConfig().appName,
     tone: 'slate',
@@ -78,7 +86,7 @@ function workHome(production, sales) {
     body: [
       store.isAdmin() ? null : hello(),
       sales ? oldSheetNote() : null,
-      h('div', { class: 'actions' }, production ? productionActions() : null, sales ? salesActions() : null),
+      h('div', { class: 'actions' }, production ? productionActions() : null, sales ? salesActions() : null, inventory ? inventoryActions() : null),
       syncBadge(),
       store.isAdmin() ? null : settingsButton(),
     ],
@@ -111,6 +119,7 @@ function adminHome() {
         { class: 'actions' },
         action({ color: '#00F5A0', icon: 'flask', title: t('secProduction'), sub: t('secProductionSub'), onclick: () => nav.go('factory') }),
         action({ color: '#3D8BFF', icon: 'stack', title: t('secInventory'), sub: t('secInventorySub'), onclick: () => nav.go('inventory') }),
+        action({ color: '#00F5A0', icon: 'note', title: t('setRecipes'), sub: t('invRecipesSub'), onclick: () => nav.go('recipes') }),
         action({ color: '#22D3EE', icon: 'box', title: t('secSales'), sub: t('secSalesSub'), onclick: () => nav.go('sales') }),
         action({ color: '#A855F7', icon: 'chart', title: t('secReports'), sub: t('secReportsSub'), onclick: openReport }),
         action({ color: '#E5484D', icon: 'bell', title: t('secPlanning'), sub: alerts ? (alerts === 1 ? t('alertsTitle1') : t('alertsTitle', { n: alerts })) : t('secPlanningSub'), badge: alerts, onclick: () => nav.go('planning') })
@@ -133,7 +142,7 @@ function adminHome() {
 }
 
 export function homeScreen() {
-  return store.isAdmin() ? adminHome() : workHome(store.can('worker'), store.can('sales'));
+  return store.isAdmin() ? adminHome() : workHome(store.can('worker'), store.can('sales'), store.can('inventory'));
 }
 
 // Admin only: the production people's home, as they see it.
@@ -150,19 +159,14 @@ export function salesScreen() {
   return asSection(workHome(false, true), t('secSales'), 'blue');
 }
 
-// Admin only: raw material stock and recipes.
+// Admin only: raw material stock and finished products.
 export function inventoryScreen() {
   return {
     flow: t('secInventory'),
     heading: t('secInventory'),
     tone: 'blue',
     body: [
-      h(
-        'div',
-        { class: 'actions' },
-        action({ color: '#3D8BFF', icon: 'stack', title: t('stockTitle'), sub: t('invStockSub'), onclick: () => nav.go('stock') }),
-        action({ color: '#00F5A0', icon: 'flask', title: t('setRecipes'), sub: t('invRecipesSub'), onclick: () => nav.go('recipes') })
-      ),
+      h('div', { class: 'actions' }, inventoryActions()),
     ],
   };
 }

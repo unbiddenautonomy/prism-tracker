@@ -66,10 +66,10 @@ function status(p) {
   return { cls: on ? 'is-ok' : '', text: on ? t('peoplePhones', { n: on }) : t('peopleNoPhone') };
 }
 
-const ROLE_WORDS = { worker: 'roleWorker', sales: 'roleSales', admin: 'roleAdmin' };
+const ROLE_WORDS = { worker: 'roleWorker', sales: 'roleSales', inventory: 'secInventory', admin: 'roleAdmin' };
 const roleNames = (role) => role.split('+').map((r) => t(ROLE_WORDS[r] || 'roleWorker')).join(' + ');
 
-// Production and Sales can be on together. Admin stands alone: it opens everything.
+// Production, Sales and Inventory can be on together. Admin stands alone: it opens everything.
 function rolePicker(current, onPick) {
   let on = current.split('+');
   const wrap = h('div', { class: 'seg seg-many', role: 'group', 'aria-label': t('peopleRole') });
@@ -79,7 +79,7 @@ function rolePicker(current, onPick) {
     else if (on.indexOf(r) < 0) on = on.filter((x) => x !== 'admin').concat([r]);
     else if (on.length > 1) on = on.filter((x) => x !== r); // at least one stays on
     draw();
-    onPick(['worker', 'sales', 'admin'].filter((x) => on.indexOf(x) >= 0).join('+'));
+    onPick(Object.keys(ROLE_WORDS).filter((x) => on.indexOf(x) >= 0).join('+'));
   }
   function draw() {
     Object.keys(ROLE_WORDS).forEach((r, i) => {
@@ -193,13 +193,13 @@ function personScreen(id) {
       msg.className = 'test-result is-bad';
       return;
     }
-    if (draft.role === 'worker+sales' && !store.sheetTakesBothRoles()) {
+    if (!/^(worker|sales|admin)$/.test(draft.role) && !store.sheetHasInventory()) {
       msg.textContent = t('peopleBothOldSheet');
       msg.className = 'test-result is-bad';
       return;
     }
     // Only becoming (or no longer being) an admin needs a new PIN. A Sheet script before 0.7.0 asks for one every time.
-    if (p && p.role !== draft.role && (!store.sheetTakesBothRoles() || p.role === 'admin' || draft.role === 'admin')) {
+    if (p && p.role !== draft.role && (!store.sheetHasInventory() || p.role === 'admin' || draft.role === 'admin')) {
       const ok = await confirmDialog({ title: t('peopleRoleTitle'), message: t('peopleRoleConfirm'), yes: t('save'), no: t('cancel') });
       if (!ok) return;
     }

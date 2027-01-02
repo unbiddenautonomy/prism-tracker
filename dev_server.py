@@ -142,6 +142,61 @@ def compute_stock(entries, cfg, date):
     return [rows[c] for c in order]
 
 
+def compute_finished(entries, cfg):
+    """Same rules as computeFinished() in app/js/report.js."""
+    rows = {}
+    for p in cfg.get("products", []):
+        kg = re.findall(r"(\d+(?:[.,]\d+)?)\s*kg\b", p.get("batchNote") or "", re.I)
+        size = float(kg[-1].replace(",", ".")) if kg else 1
+        rows[p["name"]] = ({"name": p["name"], "made": 0, "sold": 0, "spoiled": 0, "added": 0, "removed": 0, "left": 0, "other": {}}, size or 1)
+    live = [e for e in entries if e.get("status") != "deleted" and not e.get("material") and e.get("product") in rows]
+    key = lambda e: str(e.get("date", "")) + " " + (str(e.get("time") or "") or "00:00")
+    start = {}
+    for e in live:
+        if e.get("type") == "stock" and str(e.get("entered") or "").lower().startswith("opening count"):
+            start[e["product"]] = max(start.get(e["product"], ""), key(e))
+    for e in live:
+        if key(e) < start.get(e["product"], ""):
+            continue
+        r, size = rows[e["product"]]
+        ready = r3(size * float(e.get("batches") or 0) * 0.9)
+        kind, qty = e.get("type"), float(e.get("qty") or 0)
+        if kind == "production":
+            r["made"] = r3(r["made"] + ready)
+        elif kind == "waste" and e.get("madeBefore") is True:
+            r["spoiled"] = r3(r["spoiled"] + ready)
+        elif kind == "stock":
+            k = "removed" if e.get("move") == "out" else "added"
+            r[k] = r3(r[k] + qty)
+        elif kind == "sale":
+            unit = e.get("unit") or "kg"
+            if unit.lower() in ("kg", "kgs"):
+                r["sold"] = r3(r["sold"] + qty)
+            else:
+                r["other"][unit] = r3(r["other"].get(unit, 0) + qty)
+    for r, _ in rows.values():
+        r["left"] = r3(r["made"] + r["added"] - r["sold"] - r["spoiled"] - r["removed"])
+    return [r for r, _ in rows.values()]
+
+
+def in_out_only(r):
+    """Same as inOutOnly() in app/js/report.js."""
+    def fold(o):
+        o = dict(o)
+        o["added"] = r3(o.get("added", 0) + o.get("made", 0))
+        o["removed"] = r3(sum(o.get(k, 0) for k in ("removed", "used", "wasted", "sold", "spoiled")))
+        for k in ("made", "used", "wasted", "sold", "spoiled"):
+            if k in o:
+                o[k] = 0
+        return o
+    out = fold(r)
+    if out.get("day"):
+        out["day"] = fold(out["day"])
+    if "other" in out:
+        out["other"] = {}
+    return out
+
+
 # ---- people and logins (the same rules as google-sheet/server.js, kept simple) ----
 # Starting people on the pretend sheet, with PINs already chosen so the app can be
 # tried at once. "Make invite" on the People screen works too.
@@ -155,12 +210,24 @@ def demo_people():
     names = (raw_config().get("workers") or ["Worker 1", "Worker 2"])[:2]
     workers = [{"id": "u%d" % (i + 1), "name": n, "name_hi": "", "role": "worker", "pin": ("1111", "2222")[i]} for i, n in enumerate(names)]
     return workers + DEMO_PEOPLE
-PIN_LENGTH = {"worker": 4, "sales": 4, "worker+sales": 4, "admin": 6}
+ROLES = ("worker", "sales", "inventory")
+
+
+def pin_length(role):
+    return 6 if role == "admin" else 4
+
+
+def role_of(text):
+    if text == "admin":
+        return "admin"
+    return "+".join(r for r in ROLES if r in str(text).split("+")) or "worker"
+
+
 # Stock planning values the admin can type (the maths runs in the app: planStock() etc.).
 PLAN_KEYS = ("serviceLevel", "holdingPct", "historyDays", "leadTime", "orderCost", "unitCost")
 
 
-ADMIN_ACTIONS = {"report", "stock", "setLowStock", "planning", "savePlanning", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
+ADMIN_ACTIONS = {"report", "setLowStock", "planning", "savePlanning", "saveProduct", "deleteProduct", "listPeople", "savePerson", "makeInvite", "revokePhone", "prices", "savePrice", "saveCustomer", "deleteCustomer"}
 
 
 def people(db):
@@ -179,17 +246,19 @@ def config_for(u, db=None):
     if u["role"] == "admin":
         return cfg
     cfg.update(workers=[], warnings=[])
-    for m in cfg.get("materials", []):
-        m["lowStock"] = 0
+    if not can(u, "inventory"):
+        for m in cfg.get("materials", []):
+            m["lowStock"] = 0
     if not can(u, "worker"):
-        cfg["materials"] = []
+        if not can(u, "inventory"):
+            cfg["materials"] = []
         for p in cfg.get("products", []):
             p.update(recipe={}, batchNote="", batchNote_hi="")
     return cfg
 
 
 def me(u):
-    return {"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "role": u["role"], "pinLength": PIN_LENGTH[u["role"]]}
+    return {"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "role": u["role"], "pinLength": pin_length(u["role"])}
 
 
 def session(db, token):
@@ -240,7 +309,7 @@ def handle_people(db, action, req, who):
     now = time.time()
     if action == "hello":
         return {"ok": True, "appName": raw_config().get("appName", "Prism"), "version": FAKE_VERSION,
-                "people": [{"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "pinLength": PIN_LENGTH[u["role"]]}
+                "people": [{"id": u["id"], "name": u["name"], "name_hi": u.get("name_hi", ""), "pinLength": pin_length(u["role"])}
                            for u in users if u.get("active") and u.get("pin")]}
     if action == "login":
         u = next((x for x in users if x["id"] == req.get("user") and x.get("active")), None)
@@ -275,8 +344,8 @@ def handle_people(db, action, req, who):
                     u["tries"], u["lockedUntil"] = 0, now + 15 * 60
                     return {"ok": False, "error": "locked", "triesLeft": 0}
                 return {"ok": False, "error": "wrong-pin", "triesLeft": 5 - u["tries"]}
-        elif not (pin.isdigit() and len(pin) == PIN_LENGTH[u["role"]]):
-            return {"ok": False, "error": "bad-pin", "pinLength": PIN_LENGTH[u["role"]]}
+        elif not (pin.isdigit() and len(pin) == pin_length(u["role"])):
+            return {"ok": False, "error": "bad-pin", "pinLength": pin_length(u["role"])}
         u.update(pin=pin, invite="", inviteExpires=0, inviteResets=False, tries=0, lockedUntil=0)
         return start_session(db, u, req)
     if action == "upgrade":  # a phone from before logins: logs in as the worker it already was
@@ -303,7 +372,7 @@ def handle_people(db, action, req, who):
         if "name_hi" in req:
             new["name_hi"] = str(req.get("name_hi") or "")
         if "role" in req:
-            new["role"] = req["role"] if req["role"] in PIN_LENGTH else "worker"
+            new["role"] = role_of(req["role"])
         if "active" in req:
             new["active"] = req["active"] is not False
         if not any(x.get("active") and x["role"] == "admin" for x in (users if u else users + [new])):
@@ -311,7 +380,7 @@ def handle_people(db, action, req, who):
             return {"ok": False, "error": "last-admin"}
         if u is None:
             users.append(new)
-        new_pin = bool(u) and PIN_LENGTH[old_role] != PIN_LENGTH[new["role"]]
+        new_pin = bool(u) and pin_length(old_role) != pin_length(new["role"])
         if new_pin:
             new["pin"] = ""
         if not new["active"] or new_pin:
@@ -344,10 +413,12 @@ def refuse_entry(e, old, who):
     u = who[0]
     if u["role"] == "admin":
         return ""
-    if e.get("type") == "stock" or (old and old.get("type") == "stock"):
-        return "admin-only"
+    kinds = [e.get("type")] + ([old.get("type")] if old else [])
+    if "stock" in kinds:
+        if not can(u, "inventory") or any(k != "stock" for k in kinds):
+            return "admin-only"
     is_sale = e.get("type") == "sale" or bool(old and old.get("type") == "sale")
-    if not can(u, "sales" if is_sale else "worker"):
+    if "stock" not in kinds and not can(u, "sales" if is_sale else "worker"):
         return "wrong-role"
     if not old:
         return ""
@@ -488,7 +559,7 @@ def handle_mock(req):
         if action not in ("hello", "login", "checkInvite", "join", "upgrade"):
             if not who:
                 return {"ok": False, "error": "login-needed"}
-            if action in ADMIN_ACTIONS and who[0]["role"] != "admin":
+            if (action in ADMIN_ACTIONS and who[0]["role"] != "admin") or (action == "stock" and not can(who[0], "inventory")):
                 return {"ok": False, "error": "admin-only", "me": me(who[0])}
         out = handle_people(db, action, req, who)
         if out is None:
@@ -603,7 +674,11 @@ def handle_mock(req):
         db = load_db()
         cfg = sheet_config(db)
         today = datetime.date.today().isoformat()
-        return {"ok": True, "stock": compute_stock(list(db["entries"].values()), cfg, today), "config": cfg, "today": today}
+        entries = list(db["entries"].values())
+        stock, finished = compute_stock(entries, cfg, today), compute_finished(entries + list(sales_db(db)["sales"].values()), cfg)
+        if who[0]["role"] != "admin":
+            stock, finished = [in_out_only(r) for r in stock], [in_out_only(r) for r in finished]
+        return {"ok": True, "stock": stock, "finished": finished, "config": config_for(who[0], db), "today": today}
     if action == "setLowStock":
         code = str(req.get("material") or "")
         value = req.get("value")

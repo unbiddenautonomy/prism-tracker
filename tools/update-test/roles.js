@@ -39,6 +39,10 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   const people = (await post({ action: 'hello' })).people;
   const admin = people.find((x) => x.name === 'Admin');
   const tok = (await post({ action: 'login', user: admin.id, pin: '123456', phoneId: 'ph-roles-admin', phone: 'A' })).token;
+  const cfg = (await post({ action: 'stock', token: tok })).config;
+  const pName = cfg.products[cfg.products.length - 1].name;
+  const mat = cfg.materials[0].code;
+  const day = new Date().toISOString().slice(0, 10);
   const join = async (p, name, role) => {
     const id = (await post({ action: 'savePerson', token: tok, name, role, active: true })).saved;
     const code = (await post({ action: 'makeInvite', token: tok, id })).code;
@@ -151,6 +155,52 @@ const ADMIN = /report|stock|inventory|recipe|price|planning|people|production|go
   await prod.waitForTimeout(1200);
   t = await text(prod);
   ok('Sales taken away: gone from the home and the phone', !SALES.test(t) && /Batches made/.test(t) && (await prod.evaluate(() => localStorage.getItem('prism.sales.v1'))) === null, t);
+
+  // Inventory only: what is left, and no word about how it got there
+  await post({ action: 'sync', token: tok, entries: [{ id: 'open-1', type: 'stock', move: 'in', product: pName, qty: 200, unit: 'kg', entered: 'Opening count', date: day, time: '00:00', lines: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }] });
+  const store = await phone();
+  await join(store, 'Kiran', 'inventory');
+  t = await text(store);
+  const HOW = /batch|waste|spoil|sale|sold|customer|recipe|report|price|planning|people|google|sheet|admin|alert level/i;
+  ok('inventory: only its two buttons', /Raw material stock/.test(t) && /Finished products/.test(t) && !HOW.test(t) && !/Today's/.test(t), t);
+  await shot(store, 'inventory-home.png');
+  for (const r of ['stock', 'finished', 'settings']) {
+    t = await at(store, r);
+    ok('inventory: #/' + r + ' has no hint', !HOW.test(t) && !/PIN/.test(t), t);
+  }
+  for (const r of ['inventory', 'recipes', 'log', 'sale', 'report', 'count', 'prices']) {
+    t = await at(store, r);
+    ok('inventory: typing #/' + r + ' just shows their home', /Hello, Kiran/.test(t), t);
+  }
+  t = await at(store, 'finished');
+  ok('finished products show the opening count', /200 kg left/.test(t.replace(/\s+/g, ' ')), t);
+  await shot(store, 'inventory-finished.png');
+  await store.locator('.stock-card').filter({ hasText: '200' }).click();
+  await store.getByRole('button', { name: 'Remove stock' }).click();
+  for (const d of '25') await store.getByRole('button', { name: d, exact: true }).first().click();
+  await store.getByRole('button', { name: 'Remove 25 kg' }).click();
+  await store.waitForTimeout(1200);
+  t = await text(store);
+  ok('taking 25 kg out leaves 175', /175 kg left/.test(t.replace(/\s+/g, ' ')), t);
+  await store.locator('.stock-card').filter({ hasText: '175' }).click();
+  await settle(store);
+  t = await text(store);
+  ok('the change is listed, in words', /25 kg of .+ removed from stock/.test(t) && !HOW.test(t), t);
+  t = await at(store, 'stock/' + encodeURIComponent(mat));
+  ok('a raw material: add or remove, but no alert to set', /Add stock/.test(t) && !/Low stock alert|email/i.test(t), t);
+
+  // The admin: Recipes has its own button, Inventory has finished products
+  t = await at(boss, 'home');
+  ok('admin home: Recipes is its own button', /Recipes/.test(t), t);
+  await shot(boss, 'admin-home.png');
+  t = await at(boss, 'inventory');
+  ok('admin Inventory: raw material and finished products, no recipes', /Raw material stock/.test(t) && /Finished products/.test(t) && !/Recipes/.test(t), t);
+  await at(boss, 'finished');
+  await boss.locator('.stock-card').filter({ hasText: '175' }).click();
+  await settle(boss);
+  t = await text(boss);
+  ok('the admin sees how the number came about', /Added by hand/.test(t) && /Removed by hand/.test(t), t);
+  await shot(boss, 'admin-finished-item.png');
 
   // Logged out: only the people of this phone
   await at(prod, 'settings');

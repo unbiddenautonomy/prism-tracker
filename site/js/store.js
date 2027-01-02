@@ -188,8 +188,9 @@ export function sheetTakesSales() {
   return sheetIsAtLeast(5);
 }
 
-// One person with both Production and Sales needs 0.7.0: an older script would keep only Production.
-export function sheetTakesBothRoles() {
+// Inventory as a role, several roles for one person and finished products need 0.7.0: an older
+// script would turn such a role into plain Production.
+export function sheetHasInventory() {
   return sheetIsAtLeast(7);
 }
 
@@ -198,8 +199,10 @@ function sheetIsAtLeast(minor) {
   return !!m && (Number(m[1]) > 0 || Number(m[2]) >= minor);
 }
 
-export function setStockCache(stock, date) {
-  write(KEYS.stock, { stock, date, at: new Date().toISOString() });
+export function setStockCache(stock, date, finished) {
+  const old = getStockCache();
+  // Only the 'stock' answer carries finished products; other answers keep the last ones.
+  write(KEYS.stock, { stock, date, finished: finished || (old && old.finished) || null, at: new Date().toISOString() });
 }
 
 // ---- Who is logged in on this phone ----
@@ -222,12 +225,12 @@ export function isAdmin() {
   return !!session && session.user.role === 'admin';
 }
 
-// 'admin', 'sales', 'worker' (production) or 'worker+sales' (both).
+// 'admin', 'sales', 'worker' (production), 'inventory', or several joined with + ('worker+sales').
 export function role() {
   return session ? session.user.role : '';
 }
 
-// Whether this login may do the work of 'worker' (production) or 'sales'.
+// Whether this login may do the work of 'worker' (production), 'sales' or 'inventory'.
 export function can(what) {
   return isAdmin() || role().split('+').indexOf(what) >= 0;
 }
@@ -271,6 +274,13 @@ export function updateSessionUser(user) {
   if (!can('sales')) {
     try {
       localStorage.removeItem(KEYS.sales); // customer names are only for sales
+    } catch (e) {
+      /* ignore */
+    }
+  }
+  if (!can('inventory')) {
+    try {
+      localStorage.removeItem(KEYS.stock);
     } catch (e) {
       /* ignore */
     }
@@ -491,7 +501,7 @@ export function todayEntries(kind) {
   return entries
     .filter((e) => (e.type === 'sale') === wantSales)
     .filter((e) => e.status !== 'deleted' && (e.date === today || localYmd(new Date(e.createdAt)) === today))
-    .filter((e) => admin || isMine(e))
+    .filter((e) => admin || (isMine(e) && (e.type !== 'stock' || can('inventory'))))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
 }
 

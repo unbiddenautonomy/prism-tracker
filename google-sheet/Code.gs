@@ -180,6 +180,31 @@ function batchesLabel(n, lang) {
   return fmtNum(v) + (v === 1 ? ' batch' : ' batches');
 }
 
+// ---- How many kg a batch makes ----
+// Part of every batch is lost while it is made, so 1 kg made is 0.9 kg to sell.
+const BATCH_LOSS_PCT = 10;
+
+// Size of one batch in kg, read from the product's batch note ("1 batch = 16.5 kg").
+// A product whose note has no kg is made 1 kg at a time.
+function batchKg(product) {
+  const m = /(\d+(?:[.,]\d+)?)\s*kg\b(?!.*\d\s*kg\b)/i.exec((product && product.batchNote) || '');
+  const v = m ? Number(m[1].replace(',', '.')) : 0;
+  return v > 0 ? v : 1;
+}
+
+// { size, made, lost, ready } in kg for N batches.
+function batchYield(product, batches) {
+  const size = batchKg(product);
+  const made = round3(size * (Number(batches) || 0));
+  const lost = round3((made * BATCH_LOSS_PCT) / 100);
+  return { size, made, lost, ready: round3(made - lost) };
+}
+
+// "2 batches (33 kg)". Without the kg when the product is no longer in the recipes.
+function batchesKgLabel(n, product, lang) {
+  return batchesLabel(n, lang) + (product ? ' (' + fmtNum(batchYield(product, n).made) + ' kg)' : '');
+}
+
 function findMaterial(config, code) {
   return ((config && config.materials) || []).find((m) => m.code === code) || null;
 }
@@ -369,6 +394,9 @@ const REPORT_TEXT = {
     product: 'Product',
     batches: 'Batches',
     who: 'Who',
+    kgMade: 'Made',
+    kgLost: 'Lost while making ({n}%)',
+    kgReady: 'Ready product',
     rawMaterial: 'Raw material used',
     material: 'Material',
     inBatches: 'In batches',
@@ -434,6 +462,9 @@ const REPORT_TEXT = {
     product: '\u092a\u094d\u0930\u094b\u0921\u0915\u094d\u091f',
     batches: '\u092c\u0948\u091a',
     who: '\u0915\u093f\u0938\u0928\u0947',
+    kgMade: '\u092c\u0928\u093e',
+    kgLost: '\u092c\u0928\u0924\u0947 \u0938\u092e\u092f \u0915\u092e \u0939\u0941\u0906 ({n}%)',
+    kgReady: '\u0924\u0948\u092f\u093e\u0930 \u092e\u093e\u0932',
     rawMaterial: '\u0915\u091a\u094d\u091a\u093e \u092e\u093e\u0932 \u0932\u0917\u093e',
     material: '\u092e\u093e\u0932',
     inBatches: '\u092c\u0948\u091a \u092e\u0947\u0902',
@@ -637,7 +668,8 @@ function renderPeriodText(model, lang) {
   out.push('');
   out.push(L.production + ':');
   if (!p.production.length) out.push('  ' + L.nothing);
-  p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+  p.production.forEach((r) => out.push(productLine(r, lang, L)));
+  if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
   out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
   p.materials
     .filter((m) => m.total)
@@ -749,6 +781,64 @@ function computeStock(entries, config, date) {
     r.since = r.tracked ? start[code].slice(0, 10) : '';
     return finishStockRow(r);
   });
+}
+
+// ---- Finished products, in kg ----
+// left = made (after the loss while making) + added by hand - sold - spoiled - removed by hand.
+// A stock entry whose "Entered as" starts with "Opening count" says what was on the shelf at
+// that moment: counting starts there and anything earlier is left out. Without one, every
+// entry counts from the beginning.
+// A spoiled batch takes kg off only if it was recorded as made. A sale in another unit than
+// kg can't be taken off: it is kept apart in 'other' ({ bag: 10 }) so the admin can be told.
+const isOpeningCount = (e) => e.type === 'stock' && e.move !== 'out' && /^opening count/i.test(String(e.entered || ''));
+
+function computeFinished(entries, config) {
+  const rows = {};
+  const out = ((config && config.products) || []).map((p) => (rows[p.name] = { name: p.name, product: p, made: 0, sold: 0, spoiled: 0, added: 0, removed: 0, left: 0, other: {} }));
+  const live = (entries || []).filter((e) => e && e.status !== 'deleted' && !e.material && rows[e.product]);
+  const start = {};
+  live.forEach((e) => {
+    if (isOpeningCount(e) && !(start[e.product] > entryKey(e))) start[e.product] = entryKey(e);
+  });
+  live.forEach((e) => {
+    const r = rows[e.product];
+    if (e.product in start && entryKey(e) < start[e.product]) return;
+    const add = (k, kg) => (r[k] = round3(r[k] + (Number(kg) || 0)));
+    if (e.type === 'production') add('made', batchYield(r.product, e.batches).ready);
+    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).ready);
+    else if (e.type === 'stock') add(e.move === 'out' ? 'removed' : 'added', e.qty);
+    else if (e.type === 'sale') {
+      const unit = String(e.unit || 'kg').trim();
+      if (/^kgs?$/i.test(unit)) add('sold', e.qty);
+      else r.other[unit] = round3((r.other[unit] || 0) + (Number(e.qty) || 0));
+    }
+  });
+  out.forEach((r) => {
+    delete r.product;
+    finishFinishedRow(r);
+  });
+  return out;
+}
+
+function finishFinishedRow(r) {
+  r.left = round3(r.made + r.added - r.sold - r.spoiled - r.removed);
+  return r;
+}
+
+// A stock row (raw material or finished product) that only says what came in, what went
+// out and what is left, for people who shouldn't learn about batches, waste or sales.
+function inOutOnly(r) {
+  const x = Object.assign({}, r);
+  const sum = (o, keys) => round3(keys.reduce((t, k) => t + (Number(o[k]) || 0), 0));
+  const fold = (o) => {
+    o.added = sum(o, ['added', 'made']);
+    o.removed = sum(o, ['removed', 'used', 'wasted', 'sold', 'spoiled']);
+    ['made', 'used', 'wasted', 'sold', 'spoiled'].forEach((k) => k in o && (o[k] = 0));
+  };
+  fold(x);
+  if (x.day) fold((x.day = Object.assign({}, x.day)));
+  if (x.other) x.other = {};
+  return x;
 }
 
 // ---- Stock planning (days left, safety stock, reorder point, order size) ----
@@ -1257,6 +1347,28 @@ function lowLineText(r, L) {
   return L.lowLine.replace('{left}', qtyUnit(r.left, r.unit)).replace('{alert}', qtyUnit(r.lowStock, r.unit));
 }
 
+// Adds the kg to a period's products and totals, from each product's batch size. Also
+// used on month and year totals from a Sheet script that doesn't know about kg yet.
+// A product no longer in the recipes has no known size, so it gets no kg.
+function addKg(p, config) {
+  p.kg = { made: 0, lost: 0, ready: 0 };
+  p.production.forEach((r) => {
+    const product = findProduct(config, r.product);
+    r.kg = product ? batchYield(product, r.batches) : null;
+    if (r.kg) ['made', 'lost', 'ready'].forEach((k) => (p.kg[k] = round3(p.kg[k] + r.kg[k])));
+  });
+  return p;
+}
+
+// "Made 51 kg \u00b7 Lost while making (10%) 5.1 kg \u00b7 Ready product 45.9 kg"
+function kgText(kg, L) {
+  return L.kgMade + ' ' + fmtNum(kg.made) + ' kg \u00b7 ' + L.kgLost.replace('{n}', BATCH_LOSS_PCT) + ' ' + fmtNum(kg.lost) + ' kg \u00b7 ' + L.kgReady + ' ' + fmtNum(kg.ready) + ' kg';
+}
+
+function productLine(r, lang, L) {
+  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg (' + L.kgReady + ' ' + fmtNum(r.kg.ready) + ' kg)' : '');
+}
+
 function summarizePeriod(list, config) {
   const materials = (config && config.materials) || [];
   const prod = {};
@@ -1313,7 +1425,7 @@ function summarizePeriod(list, config) {
     }
   });
   waste.sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1));
-  return {
+  return addKg({
     entryCount: list.length,
     batches,
     wasteCount: waste.length,
@@ -1322,7 +1434,7 @@ function summarizePeriod(list, config) {
     waste,
     reasons: Object.keys(reasons).map((k) => ({ reason: k, count: reasons[k] })).sort((a, b) => b.count - a.count),
     workers: Object.keys(workers).map((k) => workers[k]).sort((a, b) => b.batches - a.batches),
-  };
+  }, config);
 }
 
 function escapeHtml(s) {
@@ -1390,14 +1502,17 @@ function periodHtml(p, L, lang, isToday) {
   s += '<h3 style="' + RS.h3 + '">' + escapeHtml(L.production) + '</h3>';
   if (p.production.length) {
     s += tableHtml(
-      [L.product, L.batches, L.who],
+      [L.product, L.batches, L.kgMade, L.kgReady, L.who],
       p.production.map((r) => [
         r.product,
         fmtNum(r.batches),
+        r.kg ? fmtNum(r.kg.made) + ' kg' : '\u2013',
+        r.kg ? fmtNum(r.kg.ready) + ' kg' : '\u2013',
         Object.keys(r.byWorker).map((w) => w + ': ' + fmtNum(r.byWorker[w])).join(', '),
       ]),
-      [1]
+      [1, 2, 3]
     );
+    if (p.kg.made) s += '<p style="margin:4px 0 0;"><b>' + escapeHtml(kgText(p.kg, L)) + '</b></p>';
   } else {
     s += '<p style="' + RS.muted + '">' + escapeHtml(L.nothing) + '</p>';
   }
@@ -1568,7 +1683,8 @@ function renderReportText(model, lang) {
     out.push('== ' + title + ' ==');
     out.push(L.production + ':');
     if (!p.production.length) out.push('  ' + L.nothing);
-    p.production.forEach((r) => out.push('  ' + r.product + ': ' + batchesLabel(r.batches, lang)));
+    p.production.forEach((r) => out.push(productLine(r, lang, L)));
+    if (p.kg && p.kg.made) out.push('  ' + kgText(p.kg, L));
     out.push(L.rawMaterial + ' (' + L.inBatches + ' + ' + L.wasted + ' = ' + L.total + '):');
     p.materials
       .filter((m) => m.total)
@@ -1668,35 +1784,35 @@ const MAX_PIN_TRIES = 5; // then that person waits LOCK_MINUTES
 const LOCK_MINUTES = 15;
 const INVITE_HOURS = 48;
 const MAX_INVITE_FAILS = 10; // wrong invite codes per hour, from all phones together
-const PIN_LENGTH = { worker: 4, sales: 4, 'worker+sales': 4, admin: 6 };
+const pinLength_ = (role) => (role === 'admin' ? 6 : 4);
 // 'worker' is the production role (the app calls it Production). The Users tab may say Production too.
-// One person can have both: 'worker+sales' (the tab may say "Production, Sales"). An admin can do everything anyway.
+// 'inventory' sees and changes what is in stock. One person can have several, joined with +,
+// always in this order: 'worker+sales+inventory' (the tab may say "Production, Sales"). An admin can do everything anyway.
 function roleOf_(text) {
   const v = String(text || '').trim();
   if (/^admin/i.test(v)) return 'admin';
-  const sales = /\bsale/i.test(v);
-  if (sales && /worker|product/i.test(v)) return 'worker+sales';
-  return sales ? 'sales' : 'worker';
+  const has = [['worker', /worker|product/i], ['sales', /\bsale/i], ['inventory', /inventory/i]].filter((x) => x[1].test(v)).map((x) => x[0]);
+  return has.join('+') || 'worker';
 }
 
-// Whether someone may do the work of one role: 'worker' (production) or 'sales'.
+// Whether someone may do the work of one role: 'worker' (production), 'sales' or 'inventory'.
 function can_(user, role) {
   return user.role === 'admin' || user.role.split('+').indexOf(role) >= 0;
 }
 
 // The recipes and lists one phone needs, and nothing that hints at the rest of the app.
-// The admin gets everything; a production login no alert levels, names or warnings;
-// a login with only sales just the products to pick from.
+// Nobody but the admin gets names or warnings; recipes are only for production, raw
+// materials for production and inventory, their alert levels only for inventory.
 function configFor_(user) {
   const c = readConfig_();
   if (user && user.role === 'admin') return c;
   c.workers = [];
   c.warnings = [];
-  if (!user || can_(user, 'worker')) {
-    c.materials.forEach((m) => (m.lowStock = 0));
-    return c;
-  }
-  c.materials = [];
+  const makes = !user || can_(user, 'worker');
+  const counts = !!user && can_(user, 'inventory');
+  if (!counts) c.materials.forEach((m) => (m.lowStock = 0));
+  if (makes) return c;
+  if (!counts) c.materials = [];
   c.products.forEach((p) => {
     p.recipe = {};
     p.batchNote = '';
@@ -1705,7 +1821,7 @@ function configFor_(user) {
   return c;
 }
 // Actions only an admin's login may use. Everything else needs any login.
-const ADMIN_ACTIONS = ['report', 'stock', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
+const ADMIN_ACTIONS = ['report', 'setLowStock', 'planning', 'savePlanning', 'saveProduct', 'deleteProduct', 'listPeople', 'savePerson', 'makeInvite', 'revokePhone', 'prices', 'savePrice', 'saveCustomer', 'deleteCustomer'];
 const MATERIAL_HEADERS = ['Code', 'Name', 'Name (Hindi)', 'Unit', 'Container', 'Container (Hindi)', 'Container size', 'Color', 'Low stock alert'];
 const LOW_STOCK_COL = 9; // Materials column with the alert level
 const STOCK_HEADERS = ['Material', 'Unit', 'Counted since', 'Added', 'Removed', 'Used in batches', 'Wasted', 'Left', 'Alert below', 'Status', 'Updated'];
@@ -2166,10 +2282,12 @@ function refuseEntry_(e, found, who, today) {
     return '';
   }
   if (who.user.role === 'admin') return '';
-  if (e.type === 'stock' || (found && found.type === 'stock')) return 'admin-only';
-  // Batches and waste need the production role, sales the sales role. Some people have both.
-  const isSale = e.type === 'sale' || (found && found.type === 'sale');
-  if (!can_(who.user, isSale ? 'sales' : 'worker')) return 'wrong-role';
+  // Stock needs the inventory role, sales the sales role, batches and waste the production role.
+  // Both what is sent and what the sheet already holds count, so an entry can't change its kind.
+  const kinds = [e.type].concat(found ? [found.type] : []);
+  const isStock = kinds.indexOf('stock') >= 0;
+  if (isStock && (!can_(who.user, 'inventory') || kinds.some((k) => k !== 'stock'))) return 'admin-only';
+  if (!isStock && !can_(who.user, kinds.indexOf('sale') >= 0 ? 'sales' : 'worker')) return 'wrong-role';
   if (!found) return '';
   const mine = found.userId ? found.userId === who.user.id : found.worker === who.user.name;
   if (!mine) return 'not-yours';
@@ -2734,7 +2852,7 @@ function nextUserId_(users) {
 
 // What a phone is told about the person logged in on it.
 function me_(u) {
-  return { id: u.id, name: u.name, name_hi: u.name_hi, role: u.role, pinLength: PIN_LENGTH[u.role] };
+  return { id: u.id, name: u.name, name_hi: u.name_hi, role: u.role, pinLength: pinLength_(u.role) };
 }
 
 function hasInvite_(u, now) {
@@ -2779,7 +2897,7 @@ function startSession_(u, req) {
 function hello_() {
   const people = readUsers_()
     .filter((u) => u.active && u.pin)
-    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: PIN_LENGTH[u.role] }));
+    .map((u) => ({ id: u.id, name: u.name, name_hi: u.name_hi, pinLength: pinLength_(u.role) }));
   return { ok: true, appName: readSettings_().appName, people, version: PRISM_VERSION };
 }
 
@@ -2873,7 +2991,7 @@ function join_(req) {
     const bad = checkPin_(u, pin);
     if (bad) return bad;
   } else {
-    if (!new RegExp('^\\d{' + PIN_LENGTH[u.role] + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: PIN_LENGTH[u.role] };
+    if (!new RegExp('^\\d{' + pinLength_(u.role) + '}$').test(pin)) return { ok: false, error: 'bad-pin', pinLength: pinLength_(u.role) };
     u.pin = pinHash_(u.id, pin);
   }
   u.invite = '';
@@ -2945,8 +3063,8 @@ function savePerson_(req, who) {
   const admins = users.filter((x) => x !== u && x.role === 'admin' && x.active).length + (next.role === 'admin' && next.active ? 1 : 0);
   if (!admins) return { ok: false, error: 'last-admin' };
   // Becoming an admin, or stopping being one, asks for a new PIN of the new length. Adding or
-  // removing Production or Sales does not: the phone shows the right screens at its next sync.
-  const roleChanged = !!u && oldRole !== next.role && PIN_LENGTH[oldRole] !== PIN_LENGTH[next.role];
+  // removing Production, Sales or Inventory does not: the phone shows the right screens at its next sync.
+  const roleChanged = !!u && oldRole !== next.role && pinLength_(oldRole) !== pinLength_(next.role);
   if (roleChanged) next.pin = '';
   writeUser_(next);
   // Switched off, or made or unmade an admin: every phone they are on stops working at once.
@@ -3039,6 +3157,7 @@ function doPost(e) {
         return json_({ ok: false, error: 'login-needed' });
       }
       if (ADMIN_ACTIONS.indexOf(a) >= 0 && who.user.role !== 'admin') return json_({ ok: false, error: 'admin-only', me: me_(who.user) });
+      if (a === 'stock' && !can_(who.user, 'inventory')) return json_({ ok: false, error: 'admin-only', me: me_(who.user) });
       out = runAction_(a, req, who);
       if (out && out.ok) out.me = me_(who.user);
     }
@@ -3058,10 +3177,7 @@ function runAction_(a, req, who) {
     const config = readConfig_();
     return { ok: true, entries: readEntries_(day.slice(0, 7), all), phones: readPhones_(), config, stock: stockFor_(all, config, day), today: todayText_() };
   }
-  if (a === 'stock') {
-    const config = readConfig_();
-    return { ok: true, stock: stockNow_(null, config), config, today: todayText_() };
-  }
+  if (a === 'stock') return stockAnswer_(who);
   if (a === 'planning') return planningAnswer_();
   if (a === 'savePlanning') return withLock_(() => savePlanning_(req));
   if (a === 'setLowStock') {
@@ -3085,6 +3201,29 @@ function runAction_(a, req, who) {
   if (a === 'saveCustomer') return withLock_(() => saveCustomer_(req));
   if (a === 'deleteCustomer') return withLock_(() => deleteCustomer_(req));
   return { ok: false, error: 'unknown-action' };
+}
+
+// Inventory: what is left of every raw material and every finished product. Only the admin
+// is told how it got there (made, sold, spoiled); others get what came in and went out.
+function stockAnswer_(who) {
+  const all = readAllEntries_();
+  const config = readConfig_();
+  const sales = tabRows_('sales', SALE_HEADERS).map((r) => ({
+    type: 'sale',
+    date: str_(r[0]),
+    time: str_(r[1]),
+    product: str_(r[2]),
+    qty: Number(r[3]) || 0,
+    unit: str_(r[4]),
+    status: str_(r[9]).toUpperCase() === 'DELETED' ? 'deleted' : 'ok',
+  }));
+  let stock = stockNow_(all, config);
+  let finished = computeFinished(all.concat(sales), normalizeConfig(config));
+  if (who.user.role !== 'admin') {
+    stock = stock.map(inOutOnly);
+    finished = finished.map(inOutOnly);
+  }
+  return { ok: true, stock, finished, config: configFor_(who.user), today: todayText_() };
 }
 
 // Month or year report (admin only: 'report' is in ADMIN_ACTIONS, checked in doPost).

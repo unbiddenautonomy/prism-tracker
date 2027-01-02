@@ -245,10 +245,10 @@ export async function testConnection() {
   return post(url, key, { action: 'ping', phone: store.getSettings().phone });
 }
 
-// Stock left of every raw material (admin), computed by the sheet from all entries.
+// Stock left of every raw material and finished product (admin and inventory), computed by the sheet from all entries.
 export async function fetchStock() {
   const data = await call({ action: 'stock' });
-  store.setStockCache(data.stock || [], data.today || '');
+  store.setStockCache(data.stock || [], data.today || '', data.finished);
   if (data.config && store.setSheetConfig(data.config)) configListeners.forEach((fn) => fn());
   return data;
 }

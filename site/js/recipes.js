@@ -47,6 +47,31 @@ export function batchesLabel(n, lang) {
   return fmtNum(v) + (v === 1 ? ' batch' : ' batches');
 }
 
+// ---- How many kg a batch makes ----
+// Part of every batch is lost while it is made, so 1 kg made is 0.9 kg to sell.
+export const BATCH_LOSS_PCT = 10;
+
+// Size of one batch in kg, read from the product's batch note ("1 batch = 16.5 kg").
+// A product whose note has no kg is made 1 kg at a time.
+export function batchKg(product) {
+  const m = /(\d+(?:[.,]\d+)?)\s*kg\b(?!.*\d\s*kg\b)/i.exec((product && product.batchNote) || '');
+  const v = m ? Number(m[1].replace(',', '.')) : 0;
+  return v > 0 ? v : 1;
+}
+
+// { size, made, lost, ready } in kg for N batches.
+export function batchYield(product, batches) {
+  const size = batchKg(product);
+  const made = round3(size * (Number(batches) || 0));
+  const lost = round3((made * BATCH_LOSS_PCT) / 100);
+  return { size, made, lost, ready: round3(made - lost) };
+}
+
+// "2 batches (33 kg)". Without the kg when the product is no longer in the recipes.
+export function batchesKgLabel(n, product, lang) {
+  return batchesLabel(n, lang) + (product ? ' (' + fmtNum(batchYield(product, n).made) + ' kg)' : '');
+}
+
 export function findMaterial(config, code) {
   return ((config && config.materials) || []).find((m) => m.code === code) || null;
 }
