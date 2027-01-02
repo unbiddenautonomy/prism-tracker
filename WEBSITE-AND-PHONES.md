@@ -45,7 +45,9 @@ The project is in the public GitHub repository **unbiddenautonomy/prism-tracker*
 
 No more zip uploads.
 
-Phones pick up the new version the next time they open the app with internet. If one doesn't, close the app fully and open it again.
+Nobody has to do anything on the phones, and nobody is logged out. A phone looks for a new version when Prism is opened or comes back to the screen, and every half hour while it stays open. It fetches the whole version in the background, then Prism restarts itself on it: on the home screen after a few seconds without a touch, or while the app is in the background. It never does this in the middle of an entry, a PIN or a form. Recipes, people and prices arrive from the Sheet the same way, when the app is opened and every 15 minutes.
+
+The one thing that does not update by itself is the Sheet's own script (`Code.gs`), which the admin pastes once per change. Phones keep working on the old script in the meantime.
 
 ---
 
