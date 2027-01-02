@@ -9,6 +9,7 @@ import { homeScreen, factoryScreen, salesScreen, inventoryScreen } from './scree
 import { whoScreen, connectScreen, joinScreen, useInviteCode } from './screens/who.js';
 import { peopleScreen } from './screens/people.js';
 import * as lock from './lock.js';
+import { startAutoUpdate } from './update.js';
 import { productionPickScreen, productionQtyScreen } from './screens/production.js';
 import { wasteScreen } from './screens/waste.js';
 import { savedScreen } from './screens/saved.js';
@@ -70,6 +71,9 @@ const PRODUCTION_ONLY = ['production', 'waste', 'log'];
 const SALES_ONLY = ['sale', 'saleslog'];
 // Homes: a flow's "Done" comes back to the one it started from.
 const HOMES = ['home', 'factory', 'sales'];
+
+// Nothing is typed or half-done on these, so a new version may replace them.
+const VIEW_ONLY = ['saved', 'log', 'saleslog', 'report', 'inventory', 'planning', 'alerts', 'forecast', 'priority', 'losses'];
 
 const app = document.getElementById('app');
 
@@ -237,6 +241,8 @@ async function boot() {
     await store.init();
   } catch (err) {
     app.replaceChildren(h('main', { class: 'content' }, h('h1', { class: 'heading' }, 'Prism'), h('p', null, t('bootError', { err: err.message }))));
+    window.prismStarted = false; // rescue.js fetches a fresh copy of the app
+    window.dispatchEvent(new Event('prism-failed'));
     return;
   }
   // A phone whose own language is Hindi should not open in English the first time.
@@ -294,11 +300,22 @@ function takeInviteLink() {
   return 'join';
 }
 
+// Whether the app may restart itself on a new version right now (see update.js).
+function screenState() {
+  const r = nav.currentRoute();
+  if (document.querySelector('.overlay')) return 'busy';
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return 'busy';
+  if (Array.from(app.querySelectorAll('input:not([type=date]), textarea')).some((x) => x.value)) return 'busy';
+  if (HOMES.indexOf(r.name) >= 0) return 'free';
+  return VIEW_ONLY.indexOf(r.name) >= 0 ? 'view' : 'busy';
+}
+
 // Offline support + install to home screen (needs https, or localhost while testing).
 function registerOffline() {
   const okHost = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if (!okHost || !('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline support unavailable:', err));
+  startAutoUpdate(screenState);
   // Ask the phone not to clear this app's saved entries when storage runs low.
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
@@ -307,4 +324,5 @@ window.addEventListener('unhandledrejection', (e) => {
   console.error(e.reason);
 });
 
+window.prismStarted = true; // the code loaded, so rescue.js has nothing to do
 boot();

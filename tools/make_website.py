@@ -84,6 +84,14 @@ def main():
     with open(sw, "w", encoding="utf-8") as f:
         f.write(text.replace("const VERSION = 'prism-dev';", "const VERSION = '%s';" % version))
 
+    # Phones only ever get the files listed in sw.js, so a file missing from that list
+    # would break the app offline and half-way through an update.
+    for base, _dirs, files in os.walk(APP):
+        for name in files:
+            if name.endswith((".js", ".css")) and name != "sw.js":
+                rel = "./" + os.path.relpath(os.path.join(base, name), APP).replace(os.sep, "/")
+                assert "'%s'" % rel in text, rel + " is missing from CORE in app/sw.js"
+
     # 3. security + caching rules for Cloudflare
     with open(os.path.join(SITE, "_headers"), "w", encoding="utf-8") as f:
         f.write(HEADERS)

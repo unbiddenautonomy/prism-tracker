@@ -1,5 +1,6 @@
-// Offline support. Answers from the saved copy first, so the app opens at once even
-// on a weak signal, and fetches a fresh copy quietly for the next open.
+// Offline support. Answers from the saved copy, so the app opens at once even on a
+// weak signal. A new version is fetched whole, next to the old one, and only replaces
+// it when every file has arrived; js/update.js then restarts the app on it.
 const VERSION = 'prism-dev'; // tools/make_website.py stamps a new value for each upload
 // Pages use their clean addresses ('./' and './admin'); Cloudflare redirects the .html names,
 // and a saved redirect can't be used to open a page offline.
@@ -16,6 +17,8 @@ const CORE = [
   './',
   './admin',
   './js/outbox.js',
+  './js/rescue.js',
+  './js/update.js',
   './css/app.css',
   './config.json',
   './manifest.webmanifest',
@@ -64,7 +67,8 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(VERSION)
-      .then((cache) => cache.addAll(CORE))
+      // 'no-cache': ask the website for each file, never a copy the browser kept.
+      .then((cache) => cache.addAll(CORE.map((url) => new Request(url, { cache: 'no-cache' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -85,17 +89,18 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(savedFirst(req));
 });
 
-// The saved copy is sent back straight away and a fresh one is fetched quietly for
-// next time. Waiting for the internet first used to hold the app up for about 20
-// seconds whenever the signal was weak enough that requests were accepted but never
-// answered. A new upload still reaches the phone: make_website.py stamps a new
-// VERSION, so "install" above fetches every file again and the next open shows it.
+// The saved copy goes back straight away. Waiting for the internet first used to hold
+// the app up for about 20 seconds on a weak signal. Saved files are not replaced one by
+// one: old and new files mixed together may not start. make_website.py stamps a new
+// VERSION on every upload, so "install" above fetches the whole set again.
 async function savedFirst(req) {
   const cache = await caches.open(VERSION);
   const saved = (await cache.match(req, { ignoreSearch: true })) || (await pageFallback(cache, req));
+  if (saved && VERSION !== 'prism-dev') return saved;
   const fresh = fetch(req).then((res) => {
+    // Files outside the list (and every file while developing) are kept as they come.
     // A full phone can refuse the save; the page is served either way.
-    if (res && res.ok && res.type === 'basic') cache.put(req, res.clone()).catch(() => {});
+    if (res && res.ok && res.type === 'basic' && !/\/sw\.js$/.test(new URL(req.url).pathname)) cache.put(req, res.clone()).catch(() => {});
     return res;
   });
   if (!saved) return fresh;

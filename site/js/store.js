@@ -66,6 +66,12 @@ export async function init() {
   if (!Array.isArray(entries)) entries = [];
   settings = read(KEYS.settings, {}) || {};
   sheetCfg = read(KEYS.sheetConfig, null);
+  // A phone set up with the same link the website carries follows the website from now
+  // on, so if the Sheet ever gets a new link, no phone has to be set up again.
+  if (settings.sheetUrl && String(settings.sheetUrl).trim() === builtInSheet.url) {
+    delete settings.sheetUrl;
+    write(KEYS.settings, settings);
+  }
   session = read(KEYS.session, null);
   if (!session || !session.token || !session.user) session = null;
   // A phone that was in use before logins existed: it keeps working as the worker it
