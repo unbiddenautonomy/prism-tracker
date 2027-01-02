@@ -404,7 +404,6 @@ export function reportScreen() {
         const data = await sync.fetchReport(day);
         if (data.config) useCfg = normalizeConfig(Object.assign({}, cfg, data.config));
         (data.stock || []).forEach((r) => (r.color = materialColor(useCfg, r.code)));
-        if (data.stock && day === data.today) store.setStockCache(data.stock, data.today);
         model = buildReportModel({ entries: data.entries, config: useCfg, date: day, phones: data.phones, source: 'sheet', stock: data.stock || null });
         source.textContent = t('reportAll');
         source.className = 'report-source is-sheet';

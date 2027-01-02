@@ -41,8 +41,11 @@ function fieldOf(e) {
   return '';
 }
 
+const at = (e) => e.date + ' ' + e.time;
+
 // Stock as this phone knows it right now:
-//  - sheet connected: the sheet's last numbers + entries this phone hasn't sent yet
+//  - sheet connected: the sheet's last numbers, put right for what this phone has added,
+//    changed or deleted since
 //  - no sheet: worked out from the entries on this phone
 // Returns { rows, source: 'sheet'|'phone', at } or null if the sheet was never reached.
 export function currentStock() {
@@ -65,41 +68,60 @@ export function currentStock() {
   });
   const byCode = {};
   rows.forEach((r) => (byCode[r.code] = r));
-  store
-    .allEntries()
-    .filter((e) => !e.sentUpdatedAt && e.status !== 'deleted' && fieldOf(e))
-    .sort((a, b) => (a.date + a.time < b.date + b.time ? -1 : 1))
-    .forEach((e) => {
-      const field = fieldOf(e);
-      (e.lines || []).forEach((l) => {
-        const r = byCode[l.material];
-        if (!r) return;
-        if (!r.tracked) {
-          if (e.type !== 'stock') return;
-          r.tracked = true;
-          r.since = e.date;
-        }
-        const q = Number(l.qty) || 0;
-        r[field] = round3(r[field] + q);
-        if (field + 'Loss' in r) r[field + 'Loss'] = round3(r[field + 'Loss'] + lineLoss(l));
-        if (e.date === today) r.day[field] = round3(r.day[field] + q);
-      });
-    });
+  const eachLine = (e, fn) => fieldOf(e) && (e.lines || []).forEach((l) => byCode[l.material] && fn(byCode[l.material], l, Number(l.qty) || 0));
+  // Others than the admin get everything that went out as one number (inOutOnly in report.js).
+  const countedAs = (e) => (store.isAdmin() || fieldOf(e) === 'added' ? fieldOf(e) : 'removed');
+  const put = (r, field, l, q, e) => {
+    r[field] = round3(r[field] + q);
+    if (field + 'Loss' in r) r[field + 'Loss'] = round3(r[field + 'Loss'] + Math.sign(q) * lineLoss(l));
+    if (e.date === today && (q > 0 || cache.date === today)) r.day[field] = round3(r.day[field] + q);
+  };
+  const on = [];
+  store.changesSince(cache.seen).forEach(({ was, now }) => {
+    // The sheet counted less than this entry holds: the entry is from before the first stock
+    // count, so it never took anything off and there is nothing to give back.
+    let counted = true;
+    if (was) eachLine(was, (r, l, q) => (counted = counted && (!r.tracked || q <= r[countedAs(was)])));
+    if (was && counted) eachLine(was, (r, l, q) => r.tracked && put(r, countedAs(was), l, -q, was));
+    if (now && (counted || at(now) > at(was))) on.push(now);
+  });
+  on.sort((a, b) => (at(a) < at(b) ? -1 : 1)).forEach((e) =>
+    eachLine(e, (r, l, q) => {
+      if (!r.tracked) {
+        if (e.type !== 'stock') return;
+        r.tracked = true;
+        r.since = e.date;
+      }
+      put(r, fieldOf(e), l, q, e);
+    })
+  );
   rows.forEach(finishStockRow);
   // A Sheet script before 0.8.1 doesn't send both numbers.
   return { rows, source: 'sheet', at: cache.at, both: cache.stock.every((r) => 'usedLoss' in r) };
 }
 
-// Asks the sheet for fresh numbers (after sending anything waiting).
+// Asks the sheet for fresh numbers (fetchStock sends anything waiting first).
 export async function refreshStock() {
   if (!store.sheetConnection().url) return;
   try {
-    if (store.pendingEntries().length) await sync.syncNow();
     await sync.fetchStock();
     lastFetch = { ok: true, err: '' };
   } catch (err) {
     lastFetch = { ok: false, err: String((err && err.message) || err) };
   }
+}
+
+// A stock list left open keeps up with the other phones by itself: it asks again every
+// minute, and when somebody comes back to the app. Stops when the list leaves the screen.
+export function keepFresh(box, load) {
+  const again = () => {
+    if (!box.isConnected) {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', again);
+    } else if (document.visibilityState === 'visible') load(true);
+  };
+  const timer = setInterval(again, 60000);
+  document.addEventListener('visibilitychange', again);
 }
 
 export function lowStockBox(rows, withButton) {
@@ -181,15 +203,18 @@ function listScreen() {
     );
   }
 
-  async function load() {
-    box.style.opacity = '0.6';
+  async function load(quiet) {
+    if (quiet !== true) box.style.opacity = '0.6';
     await refreshStock();
     box.style.opacity = '';
     if (box.isConnected) draw();
   }
 
   draw();
-  if (store.sheetConnection().url) load();
+  if (store.sheetConnection().url) {
+    load();
+    keepFresh(box, load);
+  }
   return {
     flow: t('stock'),
     tone: 'blue',

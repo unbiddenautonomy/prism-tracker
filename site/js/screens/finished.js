@@ -13,25 +13,36 @@ import { icon } from '../icons.js';
 import * as store from '../store.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
-import { refreshStock, recentList, showSource, nothingYet, qtyUnit } from './stock.js';
+import { refreshStock, keepFresh, recentList, showSource, nothingYet, qtyUnit } from './stock.js';
 
 let draft = null; // { name, move: 'in'|'out', amount, note, date }
 
 const SUMS = ['made', 'sold', 'spoiled', 'added', 'removed'];
 
-// The sheet's last numbers plus what this phone hasn't sent yet; without a sheet, this
-// phone's own entries. null = the sheet was never reached.
+// The sheet's last numbers, put right for what this phone has added, changed or deleted
+// since; without a sheet, this phone's own entries. null = the sheet was never reached.
 function currentFinished() {
   const cfg = store.getConfig();
   if (!store.sheetConnection().url) return { rows: computeFinished(store.allEntries(), cfg), source: 'phone', at: null };
   const cache = store.getStockCache();
   if (!cache || !cache.finished) return null;
-  const rows = computeFinished(store.allEntries().filter((e) => !e.sentUpdatedAt), cfg);
-  rows.forEach((r) => {
-    const s = cache.finished.find((x) => x.name === r.name);
+  const fromSheet = {};
+  cache.finished.forEach((s) => (fromSheet[s.name] = s));
+  // Anything from before a product's opening count isn't in the numbers and doesn't go in.
+  const counts = (e) => e && !(e.date + ' ' + e.time < ((fromSheet[e.product] || {}).since || ''));
+  const changes = store.changesSince(cache.finishedSeen);
+  const rows = computeFinished(changes.map((c) => c.now).filter(counts), cfg);
+  const gone = computeFinished(changes.map((c) => c.was).filter(counts), cfg);
+  rows.forEach((r, i) => {
+    const s = fromSheet[r.name];
     if (!s) return;
-    SUMS.forEach((k) => (r[k] = round3(r[k] + (Number(s[k]) || 0))));
-    Object.keys(s.other || {}).forEach((u) => (r.other[u] = round3((r.other[u] || 0) + s.other[u])));
+    SUMS.forEach((k) => (r[k] = round3(r[k] + (Number(s[k]) || 0) - gone[i][k])));
+    const units = Object.assign({}, s.other, r.other, gone[i].other);
+    Object.keys(units).forEach((u) => {
+      const q = round3((r.other[u] || 0) + ((s.other || {})[u] || 0) - (gone[i].other[u] || 0));
+      if (q) r.other[u] = q;
+      else delete r.other[u];
+    });
     finishFinishedRow(r);
   });
   return { rows, source: 'sheet', at: cache.at };
@@ -76,15 +87,18 @@ function listScreen() {
     const max = Math.max(1, ...cur.rows.map((r) => r.left));
     box.replaceChildren(...(cur.rows.length ? cur.rows.map((r) => card(r, findProduct(cfg, r.name), max)) : [h('div', { class: 'empty' }, t('noProducts'))]));
   }
-  async function load() {
-    box.style.opacity = '0.6';
+  async function load(quiet) {
+    if (quiet !== true) box.style.opacity = '0.6';
     await refreshStock();
     box.style.opacity = '';
     if (box.isConnected) draw();
   }
   draw();
   const online = !!store.sheetConnection().url;
-  if (online) load();
+  if (online) {
+    load();
+    keepFresh(box, load);
+  }
   return {
     flow: t('finTitle'),
     tone: 'blue',

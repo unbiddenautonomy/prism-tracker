@@ -199,10 +199,13 @@ function sheetIsAtLeast(minor) {
   return !!m && (Number(m[1]) > 0 || Number(m[2]) >= minor);
 }
 
-export function setStockCache(stock, date, finished) {
-  const old = getStockCache();
+// seen: which of this phone's entries the Sheet had when it worked these numbers out
+// (sentVersions). Entries sent, changed or deleted after that are put on top by changesSince.
+export function setStockCache(stock, date, finished, seen) {
+  const old = getStockCache() || {};
   // Only the 'stock' answer carries finished products; other answers keep the last ones.
-  write(KEYS.stock, { stock, date, finished: finished || (old && old.finished) || null, at: new Date().toISOString() });
+  const fin = finished ? { finished, finishedSeen: seen } : { finished: old.finished || null, finishedSeen: old.finishedSeen };
+  write(KEYS.stock, Object.assign({ stock, date, seen, at: new Date().toISOString() }, fin));
 }
 
 // ---- Who is logged in on this phone ----
@@ -426,7 +429,8 @@ export function updateEntry(id, patch) {
   if (!e) return null;
   const before = Object.assign({}, e);
   const prev = entries;
-  Object.assign(e, patch, { updatedAt: laterThan(e.updatedAt) });
+  const olds = sentCopies(e);
+  Object.assign(e, patch, { updatedAt: laterThan(e.updatedAt) }, olds.length ? { olds } : null);
   delete e.rejected; // changed again: the sheet gets another look at it
   if (!persist()) {
     entries = prev;
@@ -436,6 +440,44 @@ export function updateEntry(id, patch) {
   }
   emit();
   return getEntry(id) || e;
+}
+
+// An entry the Sheet already has is about to change: the version it has is kept with the
+// entry, so the stock on this phone can take exactly that off again (changesSince).
+function sentCopies(e) {
+  if (e.rejected || !e.sentUpdatedAt || e.sentUpdatedAt !== e.updatedAt) return e.olds || [];
+  const cache = getStockCache() || {};
+  const counted = [cache.seen, cache.finishedSeen].map((s) => s && s[e.id]);
+  const copy = Object.assign({}, e);
+  delete copy.olds;
+  return (e.olds || []).filter((o) => counted.indexOf(o.updatedAt) >= 0).concat([copy]);
+}
+
+// Which version of each of this phone's entries the Sheet has: { id: updatedAt }.
+export function sentVersions() {
+  const out = {};
+  entries.forEach((e) => {
+    if (e.sentUpdatedAt) out[e.id] = e.sentUpdatedAt;
+  });
+  return out;
+}
+
+// What the Sheet's last stock numbers don't have yet from this phone, as [{ was, now }]:
+// 'was' is in the numbers and has to come off, 'now' has to go on (either can be null).
+// Numbers saved by an older version of the app have no 'seen': then everything sent is taken
+// as counted.
+export function changesSince(seen) {
+  const out = [];
+  entries.forEach((e) => {
+    const had = seen ? seen[e.id] : e.sentUpdatedAt;
+    if (had === e.updatedAt || e.rejected) return;
+    const old = had ? (e.olds || []).find((o) => o.updatedAt === had) : null;
+    if (had && !old) return; // can't tell what was counted: wait for the Sheet
+    const was = old && old.status !== 'deleted' ? old : null;
+    const now = e.status !== 'deleted' ? e : null;
+    if (was || now) out.push({ was, now });
+  });
+  return out;
 }
 
 // Entries are never removed straight away: they are marked deleted so the
@@ -526,5 +568,6 @@ export function stripLocal(e) {
   const copy = Object.assign({}, e);
   delete copy.sentUpdatedAt;
   delete copy.rejected;
+  delete copy.olds;
   return copy;
 }
