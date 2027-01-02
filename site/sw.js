@@ -1,7 +1,7 @@
 // Offline support. Answers from the saved copy, so the app opens at once even on a
 // weak signal. A new version is fetched whole, next to the old one, and only replaces
 // it when every file has arrived; js/update.js then restarts the app on it.
-const VERSION = 'prism-20270102-103612'; // tools/make_website.py stamps a new value for each upload
+const VERSION = 'prism-20270102-104627'; // tools/make_website.py stamps a new value for each upload
 // Pages use their clean addresses ('./' and './admin'); Cloudflare redirects the .html names,
 // and a saved redirect can't be used to open a page offline.
 const SEND_TAG = 'prism-send';
