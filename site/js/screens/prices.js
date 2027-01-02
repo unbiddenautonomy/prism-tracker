@@ -8,7 +8,7 @@
 // the product's normal selling price otherwise.
 import { h, segmented, toast, confirmDialog } from '../ui.js';
 import { t, nameOf } from '../i18n.js';
-import { fmtNum, batchYield, BATCH_LOSS_PCT } from '../recipes.js';
+import { fmtNum, batchKg, beforeLoss, BATCH_LOSS_PCT } from '../recipes.js';
 import { icon } from '../icons.js';
 import * as nav from '../nav.js';
 import * as sync from '../sync.js';
@@ -117,8 +117,8 @@ function moneyField(label, input) {
   return h('label', { class: 'field' }, typeof label === 'string' ? h('span', { class: 'label' }, label) : label, h('div', { class: 'sale-qty-row' }, h('span', { class: 'sale-unit' }, RUPEE), input));
 }
 
-// What a product's raw materials really cost: the cost of one batch divided by the kg
-// left after the loss. missing = raw materials whose cost isn't typed in yet.
+// What a product's raw materials really cost: one batch's recipe, plus what is lost while
+// making, divided by the kg one batch makes. missing = raw materials whose cost isn't typed in yet.
 function realCost(name) {
   const full = ((data.config && data.config.products) || []).filter((p) => p.name === name)[0];
   const codes = Object.keys((full && full.recipe) || {});
@@ -130,9 +130,9 @@ function realCost(name) {
     if (!m || m.cost === '') missing.push(code);
     else batch += Number(m.cost) * Number(full.recipe[code]);
   });
-  const y = batchYield(full, 1);
+  const size = batchKg(full);
   const round = (v) => Math.round(v * 100) / 100;
-  return { missing, batch: round(batch), y, perKg: round(batch / y.ready) };
+  return { missing, batch: round(batch), size, all: round(beforeLoss(batch)), perKg: round(beforeLoss(batch) / size) };
 }
 
 // After the selling price in the list: the cost typed in, else the raw material cost.
@@ -150,10 +150,9 @@ function costCard(c, onUse) {
     h('div', { class: 'label' }, t('priceRawTitle')),
     h('div', { class: 'yield glass' },
       row('', t('priceRawBatch'), money(c.batch)),
-      row('', t('priceRawMakes'), fmtNum(c.y.made) + ' kg'),
-      row('', t('yieldLost', { n: BATCH_LOSS_PCT }), '− ' + fmtNum(c.y.lost) + ' kg'),
-      row('', t('yieldReady'), fmtNum(c.y.ready) + ' kg'),
-      row('is-ready', t('priceRawPerKg'), money(c.perKg), money(c.batch) + ' ÷ ' + fmtNum(c.y.ready) + ' kg')),
+      row('', t('priceRawLoss', { n: BATCH_LOSS_PCT }), money(c.all), money(c.batch) + ' ÷ ' + fmtNum(1 - BATCH_LOSS_PCT / 100)),
+      row('', t('priceRawMakes'), fmtNum(c.size) + ' kg'),
+      row('is-ready', t('priceRawPerKg'), money(c.perKg), money(c.all) + ' ÷ ' + fmtNum(c.size) + ' kg')),
     h('p', { class: 'hint' }, t('priceRawHelp', { n: BATCH_LOSS_PCT })),
     onUse ? h('button', { class: 'btn', onclick: onUse }, t('priceRawUse', { v: money(c.perKg) })) : null);
 }

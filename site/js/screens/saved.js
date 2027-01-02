@@ -1,5 +1,5 @@
 // Big "Saved ✓" screen with Undo, shown after every save.
-import { h, describeEntry, linesList, yieldCard, entryBadge, toast } from '../ui.js';
+import { h, describeEntry, linesList, yieldCard, rawLossText, entryBadge, toast } from '../ui.js';
 import { t } from '../i18n.js';
 import { findProduct } from '../recipes.js';
 import { icon } from '../icons.js';
@@ -72,7 +72,8 @@ export function savedScreen(args) {
         h('div', { class: 'saved-text' }, describeEntry(entry, cfg)),
         entryBadge(entry.id),
         made ? yieldCard(made, entry.batches) : null,
-        isSale || (isWaste && entry.material) ? null : linesList(entry.lines, cfg)
+        isSale || (isWaste && entry.material) ? null : linesList(entry.lines, cfg),
+        made ? h('p', { class: 'hint' }, rawLossText(made, entry.batches)) : null
       ),
       isNew ? undoBtn : null,
     ],

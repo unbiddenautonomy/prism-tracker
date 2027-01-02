@@ -1,10 +1,10 @@
 // Raw material stock, for the admin and the inventory role. Only the admin sets alerts.
 //   #/stock          every raw material with what's left, low ones first in a warning box
 //   #/stock/<code>   add or remove stock, set the low stock alert, recent changes
-import { h, numpad, segmented, dayPicker, noteField, toast, confirmDialog, entryBadge, dot, describeEntry, syncBadge } from '../ui.js';
+import { h, numpad, segmented, dayPicker, noteField, toast, confirmDialog, entryBadge, dot, describeEntry, syncBadge, lossSwitch } from '../ui.js';
 import { t, getLang, nameOf } from '../i18n.js';
-import { findMaterial, fmtNum, round3, localYmd, localHm, shortDate } from '../recipes.js';
-import { computeStock, finishStockRow, wasteUsesRaw } from '../report.js';
+import { findMaterial, fmtNum, round3, lineLoss, localYmd, localHm, shortDate, BATCH_LOSS_PCT } from '../recipes.js';
+import { computeStock, finishStockRow, wasteUsesRaw, withoutLoss } from '../report.js';
 import { stockBar } from '../charts.js';
 import { icon } from '../icons.js';
 import * as store from '../store.js';
@@ -48,7 +48,7 @@ function fieldOf(e) {
 export function currentStock() {
   const cfg = configWithLocalAlerts(store.getConfig());
   const today = localYmd();
-  if (!store.sheetConnection().url) return { rows: computeStock(store.allEntries(), cfg, today), source: 'phone', at: null };
+  if (!store.sheetConnection().url) return { rows: computeStock(store.allEntries(), cfg, today), source: 'phone', at: null, both: true };
   const cache = store.getStockCache();
   if (!cache) return null;
   const fromSheet = {};
@@ -58,6 +58,8 @@ export function currentStock() {
     const s = fromSheet[r.code];
     if (!s) return r;
     ['tracked', 'since', 'added', 'removed', 'used', 'wasted'].forEach((k) => (r[k] = s[k]));
+    r.usedLoss = Number(s.usedLoss) || 0;
+    r.wastedLoss = Number(s.wastedLoss) || 0;
     if (cache.date === today && s.day) r.day = Object.assign({}, s.day);
     return r;
   });
@@ -79,11 +81,13 @@ export function currentStock() {
         }
         const q = Number(l.qty) || 0;
         r[field] = round3(r[field] + q);
+        if (field + 'Loss' in r) r[field + 'Loss'] = round3(r[field + 'Loss'] + lineLoss(l));
         if (e.date === today) r.day[field] = round3(r.day[field] + q);
       });
     });
   rows.forEach(finishStockRow);
-  return { rows, source: 'sheet', at: cache.at };
+  // A Sheet script before 0.8.1 doesn't send both numbers.
+  return { rows, source: 'sheet', at: cache.at, both: cache.stock.every((r) => 'usedLoss' in r) };
 }
 
 // Asks the sheet for fresh numbers (after sending anything waiting).
@@ -116,7 +120,8 @@ export function stockScreen(args) {
 
 // ---------------- list ----------------
 
-function stockCard(r, m, max) {
+// less: with the "nothing lost" switch on, how much less raw material that would have used.
+function stockCard(r, m, max, less) {
   return h(
     'button',
     { class: 'stock-card glass glow' + (r.low ? ' is-low' : ''), style: { '--c': r.color }, onclick: () => nav.go('stock/' + encodeURIComponent(r.code)) },
@@ -132,7 +137,8 @@ function stockCard(r, m, max) {
       'div',
       { class: 'stock-meta' },
       r.low ? h('span', { class: 'low-badge' }, icon('alert', 14), t('stockLowBadge')) : null,
-      h('span', null, !r.tracked ? t('stockNotTracked') : r.lowStock ? t('stockAlertAt', { qty: qtyUnit(r.lowStock, r.unit) }) : t('stockNoAlert'))
+      h('span', null, !r.tracked ? t('stockNotTracked') : r.lowStock ? t('stockAlertAt', { qty: qtyUnit(r.lowStock, r.unit) }) : t('stockNoAlert')),
+      less != null && r.tracked ? h('span', { class: 'num' }, t('rawLess', { qty: qtyUnit(less, r.unit) })) : null
     )
   );
 }
@@ -150,6 +156,7 @@ export const nothingYet = () => t(lastFetch.ok !== false ? 'loading' : store.isA
 function listScreen() {
   const source = h('div', { class: 'report-source' });
   const box = h('div', { class: 'stack' });
+  let ideal = false; // admin only: show the stock as if nothing was lost while making
 
   function draw() {
     const cfg = store.getConfig();
@@ -160,11 +167,17 @@ function listScreen() {
       return;
     }
     showSource(source, cur);
-    const tracked = cur.rows.filter((r) => r.tracked);
+    const both = store.isAdmin() && cur.both;
+    const shown = both && ideal ? cur.rows.map(withoutLoss) : cur.rows;
+    const tracked = shown.filter((r) => r.tracked);
     const max = Math.max(1, ...tracked.map((r) => Math.max(r.left, r.lowStock)));
     box.replaceChildren(
       ...[lowStockBox(cur.rows.filter((r) => r.low), false)].filter(Boolean),
-      ...cur.rows.map((r) => stockCard(r, findMaterial(cfg, r.code), max))
+      ...(both ? [lossSwitch(ideal, (v) => {
+        ideal = v;
+        draw();
+      }), h('p', { class: 'hint' }, t(ideal ? 'rawIdealHint' : 'rawRealHint', { n: BATCH_LOSS_PCT }))] : []),
+      ...shown.map((r, i) => stockCard(r, findMaterial(cfg, r.code), max, both && ideal ? round3(r.left - cur.rows[i].left) : null))
     );
   }
 

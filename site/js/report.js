@@ -1,7 +1,7 @@
 // Builds the daily + month-to-date report.
 // Shared: the app's Report screen and the Google Sheet's daily email use this same code
 // (tools/build_apps_script.py copies it into google-sheet/Code.gs).
-import { reasonByKey, round3, fmtNum, prettyDate, shortDate, lineText, batchesLabel, batchYield, BATCH_LOSS_PCT, findProduct, productColor, materialColor, addDays } from './recipes.js';
+import { reasonByKey, round3, fmtNum, prettyDate, shortDate, lineText, batchesLabel, batchYield, beforeLoss, lineLoss, findProduct, productColor, materialColor, addDays } from './recipes.js';
 
 export const REPORT_TEXT = {
   en: {
@@ -17,8 +17,6 @@ export const REPORT_TEXT = {
     product: 'Product',
     batches: 'Batches',
     who: 'Who',
-    kgMade: 'Made',
-    kgLost: 'Lost while making ({n}%)',
     kgReady: 'Ready product',
     rawMaterial: 'Raw material used',
     material: 'Material',
@@ -85,8 +83,6 @@ export const REPORT_TEXT = {
     product: 'प्रोडक्ट',
     batches: 'बैच',
     who: 'किसने',
-    kgMade: 'बना',
-    kgLost: 'बनते समय कम हुआ ({n}%)',
     kgReady: 'तैयार माल',
     rawMaterial: 'कच्चा माल लगा',
     material: 'माल',
@@ -336,6 +332,8 @@ function stockRow(code, unit, color, lowStock) {
     removed: 0,
     used: 0,
     wasted: 0,
+    usedLoss: 0, // the part of used / wasted that was lost while making
+    wastedLoss: 0,
     left: 0,
     low: false,
     day: { added: 0, removed: 0, used: 0, wasted: 0 },
@@ -395,6 +393,7 @@ export function computeStock(entries, config, date) {
       }
       const q = Number(l.qty) || 0;
       r[field] = round3(r[field] + q);
+      if (field + 'Loss' in r) r[field + 'Loss'] = round3(r[field + 'Loss'] + lineLoss(l));
       if (e.date === date) r.day[field] = round3(r.day[field] + q);
     });
   });
@@ -406,8 +405,15 @@ export function computeStock(entries, config, date) {
   });
 }
 
+// The same stock or report row as if nothing had been lost while making.
+export function withoutLoss(r) {
+  const x = Object.assign({}, r, { used: round3(r.used - (r.usedLoss || 0)), wasted: round3(r.wasted - (r.wastedLoss || 0)) });
+  if ('total' in x) x.total = round3(x.used + x.wasted);
+  return 'left' in x ? finishStockRow(x) : x;
+}
+
 // ---- Finished products, in kg ----
-// left = made (after the loss while making) + added by hand - sold - spoiled - removed by hand.
+// left = made (as entered) + added by hand - sold - spoiled - removed by hand.
 // A stock entry whose "Entered as" starts with "Opening count" says what was on the shelf at
 // that moment: counting starts there and anything earlier is left out. Without one, every
 // entry counts from the beginning.
@@ -427,8 +433,8 @@ export function computeFinished(entries, config) {
     const r = rows[e.product];
     if (e.product in start && entryKey(e) < start[e.product]) return;
     const add = (k, kg) => (r[k] = round3(r[k] + (Number(kg) || 0)));
-    if (e.type === 'production') add('made', batchYield(r.product, e.batches).ready);
-    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).ready);
+    if (e.type === 'production') add('made', batchYield(r.product, e.batches).made);
+    else if (e.type === 'waste' && e.madeBefore === true) add('spoiled', batchYield(r.product, e.batches).made);
     else if (e.type === 'stock') add(e.move === 'out' ? 'removed' : 'added', e.qty);
     else if (e.type === 'sale') {
       const unit = String(e.unit || 'kg').trim();
@@ -462,6 +468,8 @@ export function inOutOnly(r) {
   fold(x);
   if (x.day) fold((x.day = Object.assign({}, x.day)));
   if (x.other) x.other = {};
+  delete x.usedLoss;
+  delete x.wastedLoss;
   return x;
 }
 
@@ -649,7 +657,7 @@ export function forecastNeeds(entries, config, stock, plan, today, opts) {
       const recipe = recipeOf[name] || {};
       Object.keys(recipe).forEach((code) => {
         const arr = needByDay[code] || (needByDay[code] = days.map(() => 0));
-        arr[i] += v * (Number(recipe[code]) || 0);
+        arr[i] += beforeLoss(v * (Number(recipe[code]) || 0));
       });
     });
     const next = perDay.reduce((a, b) => a + b, 0);
@@ -975,22 +983,22 @@ export function lowLineText(r, L) {
 // used on month and year totals from a Sheet script that doesn't know about kg yet.
 // A product no longer in the recipes has no known size, so it gets no kg.
 export function addKg(p, config) {
-  p.kg = { made: 0, lost: 0, ready: 0 };
+  p.kg = { made: 0 };
   p.production.forEach((r) => {
     const product = findProduct(config, r.product);
     r.kg = product ? batchYield(product, r.batches) : null;
-    if (r.kg) ['made', 'lost', 'ready'].forEach((k) => (p.kg[k] = round3(p.kg[k] + r.kg[k])));
+    if (r.kg) p.kg.made = round3(p.kg.made + r.kg.made);
   });
   return p;
 }
 
-// "Made 51 kg · Lost while making (10%) 5.1 kg · Ready product 45.9 kg"
+// "Ready product: 51 kg"
 function kgText(kg, L) {
-  return L.kgMade + ' ' + fmtNum(kg.made) + ' kg · ' + L.kgLost.replace('{n}', BATCH_LOSS_PCT) + ' ' + fmtNum(kg.lost) + ' kg · ' + L.kgReady + ' ' + fmtNum(kg.ready) + ' kg';
+  return L.kgReady + ': ' + fmtNum(kg.made) + ' kg';
 }
 
 function productLine(r, lang, L) {
-  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg (' + L.kgReady + ' ' + fmtNum(r.kg.ready) + ' kg)' : '');
+  return '  ' + r.product + ': ' + batchesLabel(r.batches, lang) + (r.kg ? ' = ' + fmtNum(r.kg.made) + ' kg' : '');
 }
 
 export function summarizePeriod(list, config) {
@@ -1002,13 +1010,14 @@ export function summarizePeriod(list, config) {
   const waste = [];
   let batches = 0;
   materials.forEach((m) => {
-    mats[m.code] = { code: m.code, unit: m.unit || '', color: m.color || '', used: 0, wasted: 0, total: 0 };
+    mats[m.code] = { code: m.code, unit: m.unit || '', color: m.color || '', used: 0, wasted: 0, total: 0, usedLoss: 0, wastedLoss: 0 };
   });
   const addLine = (l, field) => {
     if (!l || !l.material) return;
     const m = mats[l.material] ||
-      (mats[l.material] = { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), used: 0, wasted: 0, total: 0 });
+      (mats[l.material] = { code: l.material, unit: l.unit || '', color: materialColor(config, l.material), used: 0, wasted: 0, total: 0, usedLoss: 0, wastedLoss: 0 });
     m[field] = round3(m[field] + (Number(l.qty) || 0));
+    m[field + 'Loss'] = round3(m[field + 'Loss'] + lineLoss(l));
     m.total = round3(m.used + m.wasted);
   };
   list = list.filter((e) => e.type === 'production' || e.type === 'waste');
@@ -1126,15 +1135,14 @@ function periodHtml(p, L, lang, isToday) {
   s += '<h3 style="' + RS.h3 + '">' + escapeHtml(L.production) + '</h3>';
   if (p.production.length) {
     s += tableHtml(
-      [L.product, L.batches, L.kgMade, L.kgReady, L.who],
+      [L.product, L.batches, L.kgReady, L.who],
       p.production.map((r) => [
         r.product,
         fmtNum(r.batches),
         r.kg ? fmtNum(r.kg.made) + ' kg' : '–',
-        r.kg ? fmtNum(r.kg.ready) + ' kg' : '–',
         Object.keys(r.byWorker).map((w) => w + ': ' + fmtNum(r.byWorker[w])).join(', '),
       ]),
-      [1, 2, 3]
+      [1, 2]
     );
     if (p.kg.made) s += '<p style="margin:4px 0 0;"><b>' + escapeHtml(kgText(p.kg, L)) + '</b></p>';
   } else {

@@ -33,7 +33,7 @@ MOCK_CONFIG_PATH = os.path.join(DATA_DIR, "mock-config.json")
 TEST_KEY = "test-key"
 # What the pretend sheet claims its Code.gs is. Set PRISM_FAKE_VERSION to something
 # older to see what the app does when the Sheet script is behind.
-FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.8.0")
+FAKE_VERSION = os.environ.get("PRISM_FAKE_VERSION", "0.8.2")
 
 LOCK = threading.Lock()
 STATE = {"offline": False}
@@ -111,7 +111,7 @@ def compute_stock(entries, cfg, date):
     def row(code, unit, low):
         if code not in rows:
             rows[code] = {"code": code, "unit": unit or "", "color": "", "lowStock": r3(low), "tracked": False, "since": "",
-                          "added": 0, "removed": 0, "used": 0, "wasted": 0, "left": 0, "low": False,
+                          "added": 0, "removed": 0, "used": 0, "wasted": 0, "usedLoss": 0, "wastedLoss": 0, "left": 0, "low": False,
                           "day": {"added": 0, "removed": 0, "used": 0, "wasted": 0}}
             order.append(code)
         return rows[code]
@@ -131,6 +131,8 @@ def compute_stock(entries, cfg, date):
                 continue
             r = row(code, l.get("unit"), 0)
             r[field] = r3(r[field] + r3(l.get("qty")))
+            if l.get("ideal") is not None and field + "Loss" in r:  # lost while making
+                r[field + "Loss"] = r3(r[field + "Loss"] + max(0, r3(l.get("qty")) - r3(l.get("ideal"))))
             if e.get("date") == date:
                 r["day"][field] = r3(r["day"][field] + r3(l.get("qty")))
     for code in order:
@@ -159,7 +161,7 @@ def compute_finished(entries, cfg):
         if key(e) < start.get(e["product"], ""):
             continue
         r, size = rows[e["product"]]
-        ready = r3(size * float(e.get("batches") or 0) * 0.9)
+        ready = r3(size * float(e.get("batches") or 0))
         kind, qty = e.get("type"), float(e.get("qty") or 0)
         if kind == "production":
             r["made"] = r3(r["made"] + ready)
@@ -194,6 +196,8 @@ def in_out_only(r):
         out["day"] = fold(out["day"])
     if "other" in out:
         out["other"] = {}
+    out.pop("usedLoss", None)
+    out.pop("wastedLoss", None)
     return out
 
 

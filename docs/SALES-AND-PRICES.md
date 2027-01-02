@@ -32,7 +32,7 @@ A rule from the owner: no user should know that anything outside their view exis
 
 Inventory → **Finished products**: kg of every product on hand. `computeFinished()` in `report.js`:
 
-**left = made (batch kg after the 10% loss) + added by hand − sold − spoiled − removed by hand**
+**left = made (the kg entered) + added by hand − sold − spoiled − removed by hand**
 
 - A spoiled batch comes off only if it was recorded as made. Batch size is today's batch note, as in the reports.
 - Sales come off only when the product's sale unit is kg. Sales in another unit are shown to the admin as not taken off.
@@ -54,7 +54,7 @@ Product, quantity, customer, date, and an optional note. Nothing else.
 
 Home → **Prices** has three lists:
 
-- **Products:** sale unit, selling price and manufacture cost, each for one unit. When every material in the recipe has a cost, the screen also writes out what 1 kg really costs in raw materials: the cost of one batch ÷ the kg left after the 10% loss. One tap puts that in the cost box (products sold in kg only). Labour, power and packing are not in it.
+- **Products:** sale unit, selling price and manufacture cost, each for one unit. When every material in the recipe has a cost, the screen also writes out what 1 kg really costs in raw materials: the recipe cost of one batch ÷ 0.9 (10% is lost while making) ÷ the kg one batch makes. One tap puts that in the cost box (products sold in kg only). Labour, power and packing are not in it.
 - **Raw materials:** cost for one unit.
 - **Customers:** add, rename or delete a customer, and give them their own price for any product. Each box starts with the normal selling price; only a price that differs is kept as the customer's own, so the others keep following the normal price.
 

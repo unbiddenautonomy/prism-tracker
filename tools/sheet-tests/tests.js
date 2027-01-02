@@ -300,7 +300,7 @@ var fpl = planStock(fst, fe, '2026-12-09', {}, { Y1: { leadTime: 3 } });
 var fc = forecastNeeds(fe, fcfg, fst, fpl, '2026-12-09', { weeks: 2, horizon: 30 });
 check('forecast: Mondays only, 3 batches each', fc.products[0].name === 'Y111' && fc.perDay.filter(function (v) { return v > 0; }).length === 4 && fc.perDay[4] === 3 && fc.totalNext === 12, fc.perDay);
 var fy1 = fc.materials.filter(function (m) { return m.code === 'Y1'; })[0];
-check('forecast: 24 kg Y1 needed, 8 left, runs out the 2nd Monday, order 3 days before', fy1.need === 24 && fy1.left === 8 && fy1.shortfall === 16 && fy1.runOut === '2026-12-21' && fy1.orderBy === '2026-12-18' && fy1.status === 'later', fy1);
+check('forecast: 24 kg Y1 in the recipes is 26.7 with the loss, 8 left, runs out the 2nd Monday, order 3 days before', fy1.need === 26.7 && fy1.left === 8 && fy1.shortfall === 18.7 && fy1.runOut === '2026-12-21' && fy1.orderBy === '2026-12-18' && fy1.status === 'later', fy1);
 check('forecast: a material nobody uses is "none"', forecastNeeds(fe, { products: [], materials: [{ code: 'Y1' }] }, fst, fpl, '2026-12-09', {}).materials[0].status === 'none');
 
 // most important materials (ABC)
@@ -544,13 +544,14 @@ check('an entry recorded with it keeps its raw material', afterDel.today.product
 function kgOf(note) { return batchKg({ batchNote: note }); }
 check('batch size is read from the note', [kgOf('1 batch = 16.5 kg'), kgOf('Sample \u00b7 1 batch = 1 kg'), kgOf('1 batch = 16,5kg'), kgOf('(20 KG)'), kgOf(''), kgOf('1 batch = 2 drums')].join() === '16.5,1,16.5,20,1,1');
 var y2 = batchYield({ batchNote: '1 batch = 16.5 kg' }, 2);
-check('2 batches of 16.5 kg: 33 made, 3.3 lost, 29.7 ready', y2.made === 33 && y2.lost === 3.3 && y2.ready === 29.7, y2);
-check('1 kg made is 0.9 kg ready', batchYield({ batchNote: '' }, 1).ready === 0.9);
+check('2 batches of 16.5 kg: 33 kg made, raw material for 33 / 0.9', y2.made === 33 && y2.used === 36.667, y2);
+var l100 = linesForBatches({ recipe: { P2: 0.6, Y1: 0.28 } }, 100, [{ code: 'Y1', unit: 'kg' }]);
+check('raw material for 100 kg made is the recipe / 0.9, with the recipe amount kept beside it', JSON.stringify(l100) === '[{"material":"Y1","qty":31.111,"unit":"kg","ideal":28},{"material":"P2","qty":66.667,"unit":"","ideal":60}]', l100);
 check('the label says the kg', batchesKgLabel(2, { batchNote: '1 batch = 16.5 kg' }, 'en') === '2 batches (33 kg)' && batchesKgLabel(2, null, 'en') === '2 batches');
 var kgModel = buildReportModel({ date: today, source: 'sheet', config: { products: [{ name: 'Pink', batchNote: '1 batch = 16.5 kg' }, { name: 'Yellow', batchNote: '1 batch = 1 kg' }] }, entries: [
   { date: today, type: 'production', product: 'Pink', batches: 2, lines: [] }, { date: today, type: 'production', product: 'Yellow', batches: 3, lines: [] }, { date: today, type: 'production', product: 'Gone', batches: 1, lines: [] }] });
-check('report adds up kg, and a removed product has none', kgModel.today.kg.made === 36 && kgModel.today.kg.ready === 32.4 && kgModel.today.production.filter(function (r) { return r.product === 'Gone'; })[0].kg === null, kgModel.today.kg);
-check('the email and the shared text say it', /29\.7 kg/.test(renderReportHtml(kgModel, 'en')) && /Pink: 2 batches = 33 kg \(Ready product 29\.7 kg\)/.test(renderReportText(kgModel, 'en')), renderReportText(kgModel, 'en'));
+check('report adds up kg, and a removed product has none', kgModel.today.kg.made === 36 && kgModel.today.production.filter(function (r) { return r.product === 'Gone'; })[0].kg === null, kgModel.today.kg);
+check('the email and the shared text say it', /33 kg/.test(renderReportHtml(kgModel, 'en')) && /Pink: 2 batches = 33 kg\n/.test(renderReportText(kgModel, 'en')) && /Ready product: 36 kg/.test(renderReportText(kgModel, 'en')), renderReportText(kgModel, 'en'));
 
 // 24. people, invites, logins and what each role may do
 function as(tok, obj) { return post(Object.assign({ key: s.key, token: tok }, obj)); }
@@ -836,6 +837,26 @@ check('taking Production away works at once, without logging them out', b1x.save
 as(adminTok, { action: 'savePerson', id: 'u2', role: 'worker' });
 check('and taking Sales away stops the customer list', !('sales' in syncAs(w2Tok)) && syncAs(w2Tok, [sale('both-s3')]).rejected[0].error === 'wrong-role');
 
+// both raw material numbers: with what is lost while making, and without (0.8.1)
+function rawS1() { return as(adminTok, { action: 'stock' }).stock.filter(function (r) { return r.code === 'S1'; })[0]; }
+syncAs(adminTok, [mk('both-in', { type: 'stock', move: 'in', material: 'S1', qty: 500, unit: 'kg', time: '05:00', lines: [{ material: 'S1', qty: 500, unit: 'kg' }] })]);
+sheet('Material Use').getRange(1, 11).setValue(''); // a tab from before this version
+var s1a = rawS1();
+syncAs(adminTok, [mk('both', { type: 'production', product: 'Y111', batches: 100, time: '23:00', lines: [{ material: 'S1', qty: 66.667, unit: 'kg', ideal: 60 }] })]);
+var s1b = rawS1();
+check('stock goes down by what was really used', round3(s1a.left - s1b.left) === 66.667 && round3(s1b.usedLoss - s1a.usedLoss) === 6.667, [s1a, s1b]);
+check('and the admin can see it as if nothing was lost', round3(withoutLoss(s1a).left - withoutLoss(s1b).left) === 60 && round3(withoutLoss(s1b).used - withoutLoss(s1a).used) === 60, withoutLoss(s1b));
+var useRow = rows('Material Use').filter(function (r) { return r[9] === 'both'; })[0];
+check('Material Use has both numbers', useRow[3] === 66.667 && useRow[10] === 60 && sheet('Material Use').getRange(1, 11).getValue() === 'Qty if nothing was lost', useRow);
+var bothRep = as(adminTok, { action: 'report', period: 'month', periodKey: today.slice(0, 7) }).report.total.materials.filter(function (m) { return m.code === 'S1'; })[0];
+check('so does the month report', bothRep.usedLoss >= 6.667 && withoutLoss(bothRep).total < bothRep.total, bothRep);
+var bothAt = rows('Entries').findIndex(function (r) { return r[colOf_('id') - 1] === 'both'; }) + 2;
+sheet('Entries').getRange(bothAt, colOf_('batches')).setValue(50);
+var s1c = rawS1();
+check('correcting Batches in the sheet changes both', Math.abs(s1a.left - s1c.left - 33.334) < 0.002 && Math.abs(s1c.usedLoss - s1a.usedLoss - 3.334) < 0.002, s1c);
+syncAs(adminTok, [mk('both', { type: 'production', product: 'Y111', batches: 100, time: '23:00', status: 'deleted', updatedAt: '2099-01-01T00:00:00.000Z', lines: [] })]);
+check('deleting the batch gives all of it back, and clears Material Use', rawS1().left === s1a.left && rawS1().usedLoss === s1a.usedLoss && !rows('Material Use').some(function (r) { return r[9] === 'both'; }));
+
 // inventory: its own role, and finished products in kg (0.7.0)
 check('roles are read in any order and any mix', roleOf_('Inventory') === 'inventory' && roleOf_('inventory, sales & production') === 'worker+sales+inventory' && roleOf_('Admin, Inventory') === 'admin');
 function fin(tok, name) { return as(tok, { action: 'stock' }).finished.filter(function (r) { return r.name === name; })[0]; }
@@ -845,10 +866,10 @@ var f0 = fin(adminTok, 'Pink7');
 var rawBefore = JSON.stringify(stockNow_().map(function (r) { return r.left; }));
 syncAs(adminTok, [mk('fin-made', { type: 'production', product: 'Pink7', batches: 2, time: '09:00', lines: [] })]);
 var f1 = fin(adminTok, 'Pink7');
-check('batches made add their kg after the 10% loss', Math.abs(f1.left - f0.left - size7 * 2 * 0.9) < 0.002 && f1.made > f0.made, [f0, f1, size7]);
+check('batches made add the kg that was entered', Math.abs(f1.left - f0.left - size7 * 2) < 0.002 && f1.made > f0.made, [f0, f1, size7]);
 syncAs(adminTok, [mk('fin-sp1', { type: 'waste', product: 'Pink7', batches: 1, reason: 'failed', madeBefore: true, time: '09:10', lines: [] }), mk('fin-sp2', { type: 'waste', product: 'Pink7', batches: 1, reason: 'failed', madeBefore: false, time: '09:11', lines: [] })]);
 var f2 = fin(adminTok, 'Pink7');
-check('a spoiled batch comes off only if it was recorded as made', Math.abs(f1.left - f2.left - size7 * 0.9) < 0.002, [f1, f2]);
+check('a spoiled batch comes off only if it was recorded as made', Math.abs(f1.left - f2.left - size7) < 0.002, [f1, f2]);
 syncAs(adminTok, [sale('fin-sale', { product: 'Pink7', qty: 3 })]);
 check('a sale in kg comes off', Math.abs(f2.left - fin(adminTok, 'Pink7').left - 3) < 0.002);
 syncAs(adminTok, [sale('fin-sale', { product: 'Pink7', qty: 3, status: 'deleted', updatedAt: today + 'T09:00:00.000Z' })]);
@@ -867,6 +888,7 @@ var is = as(w2Tok, { action: 'stock' });
 var ip = is.finished.filter(function (r) { return r.name === 'Pink7'; })[0];
 check('they see what is left', is.ok && ip.left === 1300 && is.stock.length > 0 && is.me.role === 'inventory', ip);
 check('but not that batches or sales are recorded', is.finished.every(function (r) { return !r.made && !r.sold && !r.spoiled && !Object.keys(r.other).length; }) && is.stock.every(function (r) { return !r.used && !r.wasted; }) && is.config.products.every(function (p) { return !Object.keys(p.recipe).length; }));
+check('nor what was lost while making', is.stock.every(function (r) { return !('usedLoss' in r) && !('wastedLoss' in r); }) && as(adminTok, { action: 'stock' }).stock.every(function (r) { return 'usedLoss' in r; }));
 var adminStock = as(adminTok, { action: 'stock' });
 check('their numbers match the admin\'s', is.stock.every(function (r, i) { return r.left === adminStock.stock[i].left; }) && is.finished.every(function (r, i) { return Math.abs(r.left - adminStock.finished[i].left) < 0.002; }));
 check('they cannot do admin things', ['report', 'setLowStock', 'planning', 'prices', 'listPeople', 'saveProduct'].every(function (a) { return as(w2Tok, { action: a }).error === 'admin-only'; }));
