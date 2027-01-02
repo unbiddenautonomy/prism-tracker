@@ -141,7 +141,7 @@ const tests = {
     await p.comeBack();
     check('mid-entry: the new version has arrived', await p.downloaded('v2'));
     await sleep(6500);
-    check('mid-entry: but the form is left alone', (await p.version()) === 'v1' && /3/.test(await p.page.innerText('.stepper-value')));
+    check('mid-entry: but the form is left alone', (await p.version()) === 'v1' && (await p.page.inputValue('.stepper-value')) === '3');
     await p.save();
     check('mid-entry: switches once back on home', await p.onScreen('v2'), await p.version());
     check('mid-entry: the entry was saved once', (await p.entries()).map((e) => e.batches).join() === '3');

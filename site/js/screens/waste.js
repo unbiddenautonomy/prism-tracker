@@ -226,9 +226,10 @@ function productAmount(p, cfg) {
   const madeHint = h('p', { class: 'hint' });
   const nextBtn = h('button', { class: 'btn btn-primary btn-big', onclick: () => nav.go('waste/reason') });
   function drawNext() {
-    const ok = draft.madeBefore === true || draft.madeBefore === false;
+    const typed = draft.batches > 0;
+    const ok = typed && (draft.madeBefore === true || draft.madeBefore === false);
     nextBtn.disabled = !ok;
-    nextBtn.replaceChildren(ok ? t('next') : t('madeBeforePick'), ...(ok ? [icon('next', 20, 2.25)] : []));
+    nextBtn.replaceChildren(ok ? t('next') : typed ? t('madeBeforePick') : t('enterAmount'), ...(ok ? [icon('next', 20, 2.25)] : []));
     madeHint.textContent = draft.madeBefore === true ? t('madeBeforeYesHint') : draft.madeBefore === false ? t('madeBeforeNoHint') : '';
   }
   const madeQuestion = h('div', { class: 'field' },
@@ -241,7 +242,6 @@ function productAmount(p, cfg) {
   const counter = stepper({
     value: draft.batches,
     min: 0.5,
-    max: 999,
     step: 0.5,
     onChange: (v) => {
       draft.batches = v;
@@ -249,11 +249,12 @@ function productAmount(p, cfg) {
     },
   });
   function draw() {
+    drawNext();
+    if (!(draft.batches > 0)) return; // the box was emptied to type a new number
     kgLine.textContent = batchesKgLabel(draft.batches, p, getLang());
     usesBox.replaceChildren(linesList(linesForBatches(p, draft.batches, cfg.materials), cfg));
   }
   draw();
-  drawNext();
   return base({
     steps: steps(2, 3),
     heading: t('howManySpoiled'),

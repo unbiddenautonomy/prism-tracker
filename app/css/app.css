@@ -299,7 +299,10 @@ svg.ic { flex: none; display: block; }
 }
 .stepper-btn:active { transform: scale(0.94); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .stepper-btn:disabled { color: var(--text-3); opacity: 0.5; }
-.stepper-value { text-align: center; font-size: 3.25rem; font-weight: 650; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+.stepper-value { text-align: center; font-size: 3.25rem; font-weight: 650; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; width: 100%; min-width: 0; padding: 6px 4px; color: var(--text); background: var(--fill); border: 1px solid var(--line-2); border-radius: 10px; }
+.stepper-value:focus { outline: 2px solid var(--text-2); outline-offset: 1px; }
+.stepper-mid { display: grid; gap: 6px; min-width: 0; text-align: center; cursor: text; }
+.stepper-mid small { font-size: 0.8125rem; color: var(--text-3); }
 
 .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 8px; }
 .chip {

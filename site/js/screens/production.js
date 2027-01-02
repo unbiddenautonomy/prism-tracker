@@ -96,7 +96,6 @@ export function productionQtyScreen() {
   const counter = stepper({
     value: draft.batches,
     min: 1,
-    max: 999,
     onChange: (v) => {
       draft.batches = v;
       refresh();
@@ -104,12 +103,18 @@ export function productionQtyScreen() {
   });
 
   function refresh() {
+    quick.mark(draft.batches);
+    if (!(draft.batches > 0)) {
+      // The box was emptied to type a new number.
+      saveBtn.disabled = true;
+      saveBtn.replaceChildren(t('enterAmount'));
+      return;
+    }
     const lines = linesForBatches(product, draft.batches, cfg.materials);
     usesBox.replaceChildren(linesList(lines, cfg));
     yieldBox.replaceChildren(yieldCard(product, draft.batches));
     saveBtn.disabled = !lines.length;
     saveBtn.replaceChildren(icon('check', 20, 2.25), draft.editId ? t('saveChanges') : t('saveWhat', { what: batchesKgLabel(draft.batches, product, lang) }));
-    quick.mark(draft.batches);
   }
 
   function save() {
